@@ -101,8 +101,9 @@ export function buildEarningsReview(symbol:string,input:{raw?:Row|null;financial
   if(!isEod&&!isMassive&&row.quarter!==undefined&&(!Number.isInteger(numeric(row.quarter))||numeric(row.quarter)!<1||numeric(row.quarter)!>4))continue;
   if(isMassive&&!/^Q[1-4]$/.test(String(row.fiscal_period)))continue;
   const c=currency(row.currency),existing=Array.from(map.values()).find(q=>q.reportDate===date&&q.eps.currency===c),q=p?getQuarter(p,c):existing??getQuarter(null,c,date);q.reportDate=date;
-  const sid=isEod?calendarId:isMassive?massiveId:'secondary:earnings:'+symbol;
-  addSource(sid,isEod?'EODHD · calendario publicado':isMassive?'Massive · Benzinga · resultados publicados':'Calendario de resultados publicado',isEod?'https://eodhd.com/financial-apis/calendar-upcoming-earnings-ipos-and-splits':isMassive?'https://massive.com/docs/rest/partners/benzinga/earnings':'https://finnhub.io/docs/api/earnings-calendar',date);
+  const isAlpha=!isEod&&!isMassive&&row._labSource==='alphavantage';
+  const sid=isEod?calendarId:isMassive?massiveId:isAlpha?'alphavantage:earnings:'+symbol:'secondary:earnings:'+symbol;
+  addSource(sid,isEod?'EODHD · calendario publicado':isMassive?'Massive · Benzinga · resultados publicados':isAlpha?'Alpha Vantage · resultados publicados':'Calendario de resultados publicado',isEod?'https://eodhd.com/financial-apis/calendar-upcoming-earnings-ipos-and-splits':isMassive?'https://massive.com/docs/rest/partners/benzinga/earnings':isAlpha?'https://www.alphavantage.co/documentation/#earnings':'https://finnhub.io/docs/api/earnings-calendar',date);
   const basis=isMassive?({gaap:'gaap',adj:'adjusted',ffo:'ffo'} as const)[row.eps_method as 'gaap']??'unknown':'analyst';epsInto(q,actual,numeric(isEod?row.estimate:isMassive?row.estimated_eps:row.epsEstimated??row.epsEstimate??row.estimate),c,basis,sid);
   // Pair event actual and consensus from one provider. Never compare a consensus
   // with a statement using a different accounting basis or unknown currency.

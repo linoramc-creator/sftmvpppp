@@ -61,7 +61,7 @@ export function eodConsensusSummary(symbol:string,raw:unknown){
  return raw?normalizeEodhdSummary(raw,symbol):null;
 }
 
-const tradeSession=(value:unknown)=>/^(?:beforemarket|before.market.open|bmo|before|bmh)$/i.test(String(value??''))?'before' as const:/^(?:aftermarket|after.market.close|amc|after|post-market)$/i.test(String(value??''))?'after' as const:null;
+const tradeSession=(value:unknown)=>/^(?:beforemarket|before.market.open|pre.market|bmo|before|bmh)$/i.test(String(value??''))?'before' as const:/^(?:aftermarket|after.market.close|amc|after|post-market)$/i.test(String(value??''))?'after' as const:null;
 export type LabEarningsRelease={day:string;period:string|null;session:'before'|'after';source?:LabSource};
 
 export function earningsReleases(symbol:string,raw:unknown,events:unknown[],today:string):LabEarningsRelease[]{
@@ -74,7 +74,7 @@ export function earningsReleases(symbol:string,raw:unknown,events:unknown[],toda
  }
  for(const value of events.slice(0,40)){
   const item=labObject(value),date=item.date,session=tradeSession(item.hour),period=item.fiscalDateEnding??item.fiscalDate;
-  if(item.symbol===symbol&&labDay(date)&&date<=today&&session&&number(item.epsActual)!==null)out.push({day:date,session,period:labDay(period)&&period<=date?period:null,source:{label:'Finnhub · calendario de resultados',url:'https://finnhub.io/docs/api/earnings-calendar'}});
+  if(item.symbol===symbol&&labDay(date)&&date<=today&&session&&number(item.epsActual)!==null)out.push({day:date,session,period:labDay(period)&&period<=date?period:null,source:item._labSource==='alphavantage'?{label:'Alpha Vantage · publicación y sesión',url:'https://www.alphavantage.co/documentation/#earnings'}:{label:'Finnhub · calendario de resultados',url:'https://finnhub.io/docs/api/earnings-calendar'}});
  }
  return out;
 }
@@ -103,14 +103,17 @@ export function comparisonEarnings(symbol:string,raw:unknown,summary:unknown,eve
  const review=buildEarningsReview(symbol,{raw:labObject(raw),summary:verified,events},now);
  const today=new Date(now).toISOString().slice(0,10);
  const releases=earningsReleases(symbol,raw,events,today),sources=new Map(review.sources.map(item=>[item.id,item]));
- const seen=new Set<string>();
- return [...review.quarters].reverse().flatMap(quarter=>{
+ const seen=new Map<string,LabEarningsEvent>();
+ for(const quarter of [...review.quarters].reverse()){
   const date=quarter.reportDate??quarter.period,eps=quarter.eps,source=eps.sourceIds.map(id=>sources.get(id)).find(Boolean),key=quarter.period??date;
-  if(!date||date<from||date>today||!key||seen.has(key)||eps.actual===null||!source)return [];
-  seen.add(key);
+  if(!date||date<from||date>today||!key||eps.actual===null||!source)continue;
   const matched=quarter.reportDate?releases.filter(item=>item.day===quarter.reportDate&&(!item.period||!quarter.period||item.period===quarter.period)):[];
   const event=matched.length&&new Set(matched.map(item=>item.session)).size===1?matched[0]:null;
   const reaction=event?relativeReaction(event,prices,reference):null;
-  return [{date,period:quarter.period,dateKind:quarter.reportDate?'announcement' as const:'fiscal' as const,actual:eps.actual,estimate:eps.estimate,currency:eps.currency,surprise:eps.surprisePct,session:event?.session??null,reaction1:reaction?.one??null,reaction5:reaction?.five??null,reactionFrom:reaction?.from??null,reactionThrough:reaction?.through??null,...(reaction?{reactionSources:[event?.source??{label:'EODHD · calendario de resultados',url:'https://eodhd.com/financial-apis/calendar-upcoming-earnings-ipos-and-splits'},...[prices!.source,reference!.source].map(source=>({label:source.name,url:source.url}))]}:{}),source:{label:source.name,url:source.url}}];
- }).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8);
+  const current:LabEarningsEvent={date,period:quarter.period,dateKind:quarter.reportDate?'announcement' as const:'fiscal' as const,actual:eps.actual,estimate:eps.estimate,currency:eps.currency,surprise:eps.surprisePct,session:event?.session??null,reaction1:reaction?.one??null,reaction5:reaction?.five??null,reactionFrom:reaction?.from??null,reactionThrough:reaction?.through??null,...(reaction?{reactionSources:[event?.source??{label:'EODHD · calendario de resultados',url:'https://eodhd.com/financial-apis/calendar-upcoming-earnings-ipos-and-splits'},...[prices!.source,reference!.source].map(source=>({label:source.name,url:source.url}))]}:{}),source:{label:source.name,url:source.url}};
+  const previous=seen.get(key);
+  const confidence=(row:LabEarningsEvent)=>Number(row.dateKind==='announcement')*4+Number(row.session!==null)*2+Number(row.currency!==null);
+  if(!previous||confidence(current)>confidence(previous))seen.set(key,current);
+ }
+ return [...seen.values()].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8);
 }

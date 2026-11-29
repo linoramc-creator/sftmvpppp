@@ -1,7 +1,8 @@
+import {alphaVantageLabEarnings} from './lab-earnings-provider.ts';
 import {analyticsBounds,executeAnalytics} from './analytics-engine.ts';
 import {analyticsPrices} from './analytics-providers.ts';
 import {analyticsValuationFromSummary} from './analytics-valuation.ts';
-import {comparisonEarnings,consensusFor,eodConsensusSummary,labObject} from './lab-comparison-data.ts';
+import {comparisonEarnings,consensusFor,eodConsensusSummary,earningsReleases,labObject} from './lab-comparison-data.ts';
 import {labPITSettings,valuationHistories} from './lab-valuation-history.ts';
 import {validateLabComparison,type LabCompany,type LabComparison,type LabComparisonDefinition,type LabCoverage,type LabPanel,type LabSavedComparison} from './lab-comparison-types.ts';
 import {eodhdFundamentalRaw} from './eodhd-fundamentals.ts';
@@ -130,7 +131,12 @@ export async function executeLabComparison(d:LabComparisonDefinition,deps:LabCom
   let earnings:LabCompany['earnings']=[];
   if(wants('earnings')){
    const activePrices=await prices(symbol),benchmark=await reference;
-   const events=await (deps.events??((asset,start,end)=>financialEvents(asset,start,end,deps.env('FINNHUB_API_KEY')||deps.env('Finhub')||deps.env('FINNHUB_KEY'))))(symbol,from,to).catch(()=>[]);
+   let events=await (deps.events??((asset,start,end)=>financialEvents(asset,start,end,deps.env('FINNHUB_API_KEY')||deps.env('Finhub')||deps.env('FINNHUB_KEY'))))(symbol,from,to).catch(()=>[]);
+   if(!deps.events&&!earningsReleases(symbol,raw,events,to).length){
+    const key=deps.env('ALPHA_VANTAGE_API_KEY')||deps.env('ALPHAVANTAGE_API_KEY')||deps.env('alphavantage');
+    const supplemental=await alphaVantageLabEarnings(symbol,key,now);
+    if(supplemental.length)events=[...events,...supplemental];
+   }
    earnings=comparisonEarnings(symbol,raw,summary,events,activePrices,benchmark,from,now);
   }
   return {

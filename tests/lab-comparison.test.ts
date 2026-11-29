@@ -1,3 +1,4 @@
+import {alphaVantageEarningsRows} from '../supabase/functions/analyze-ticker/lab-earnings-provider.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {interpretAnalytics} from '../supabase/functions/analyze-ticker/analytics-interpret.ts';
@@ -135,4 +136,19 @@ test('background capture stays inert without rights and validates before writing
  };
  assert.deepEqual(await captureLabConsensus(key=>settings[key]??'',request,now),{status:'imported',inserted:1});
  assert.equal(calls.length,2);assert.ok(calls.every(url=>url.startsWith('https://example.test/')));
+});
+
+test('structured earnings backup supplies dated EPS and confirmed sessions without treating fiscal dates as releases',()=>{
+ const value={symbol:'MSFT',quarterlyEarnings:[
+  {reportedDate:'2026-11-18',fiscalDateEnding:'2026-09-30',reportedEPS:'2.10',estimatedEPS:'2.00',reportTime:'pre-market'},
+  {reportedDate:'2027-01-01',fiscalDateEnding:'2026-12-31',reportedEPS:'3',estimatedEPS:'2.00',reportTime:'post-market'},
+ ]};
+ const reported=alphaVantageEarningsRows('MSFT',value,'2026-11-27');
+ assert.equal(reported.length,1);assert.equal(alphaVantageEarningsRows('VRT',value,'2026-11-27').length,0);
+ const summary={...quote('MSFT'),earningsHistory:{history:[{quarter:{fmt:'2026-09-30'},epsActual:{raw:2.1},epsEstimate:{raw:2}}]}};
+ const rows=comparisonEarnings('MSFT',null,summary,reported,prices('MSFT',0.3),prices('SPY'),'2026-08-30',now);
+ assert.equal(rows.length,1);assert.equal(rows[0].date,'2026-11-18');
+ assert.equal(rows[0].period,'2026-09-30');assert.equal(rows[0].session,'before');
+ assert.equal(rows[0].reactionFrom,'2026-11-17');assert.ok(rows[0].reactionSources?.some(source=>source.label.includes('Alpha Vantage')));
+ assert.equal(rows[0].source.label,'Alpha Vantage · resultados publicados');
 });
