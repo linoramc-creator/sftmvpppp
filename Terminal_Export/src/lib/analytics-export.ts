@@ -5,8 +5,14 @@ function csvCell(value:unknown){const raw=value==null?'':String(value),safe=type
 /** Null stays empty; the status and fiscal columns retain the evidence gaps. */
 export function analyticsCsv(result:AnalyticsResult){
  if(!result.export.table)throw new Error(result.export.reason||'La licencia de los datos no permite exportar la tabla.');
- const headings=['Fecha',...result.series.flatMap(series=>[`${series.label} [${series.unit}${series.currency&&series.currency!==series.unit?' · '+series.currency:''}]`,`${series.label} · estado`,`${series.label} · período fiscal`,`${series.label} · publicación`,`${series.label} · fuente`])];
- const rows=result.table.map(row=>[row.date,...result.series.flatMap(series=>{const point=series.points.find(item=>item.date===row.date),sourceIds=point?.sourceIds??(point?[point.sourceId]:[]),sourceUrls=result.sources.filter(item=>sourceIds.includes(item.id)).map(item=>item.url).join(' | ');return [row.values[series.id],point?.status??'missing',point?.fiscalPeriod??'',point?.filingDate??'',sourceUrls];})]);
+ if(result.matrix){
+  const {symbols,values}=result.matrix;
+  return '\uFEFF'+[['Activo',...symbols],...symbols.map((symbol,index)=>[symbol,...values[index]])].map(row=>row.map(csvCell).join(',')).join('\r\n');
+ }
+ const heads=result.candles?['Apertura','Máximo','Mínimo','Cierre']:[];
+ const headings=['Fecha',...heads,...result.series.flatMap(series=>[`${series.label} [${series.unit}${series.currency&&series.currency!==series.unit?' · '+series.currency:''}]`,`${series.label} · estado`,`${series.label} · período fiscal`,`${series.label} · publicación`,`${series.label} · fuente`])];
+ const ohlc=(date:string)=>{if(!result.candles)return [];const bar=result.candles[date];return [bar?.open,bar?.high,bar?.low,bar?.close];};
+ const rows=result.table.map(row=>[row.date,...ohlc(row.date),...result.series.flatMap(series=>{const point=series.points.find(item=>item.date===row.date),sourceIds=point?.sourceIds??(point?[point.sourceId]:[]),sourceUrls=result.sources.filter(item=>sourceIds.includes(item.id)).map(item=>item.url).join(' | ');return [row.values[series.id],point?.status??'missing',point?.fiscalPeriod??'',point?.filingDate??'',sourceUrls];})]);
  return '\uFEFF'+[headings,...rows].map(row=>row.map(csvCell).join(',')).join('\r\n');
 }
 export function analyticsDefinition(query:AnalyticsQuery,execution?:AnalyticsResult){return JSON.stringify({application:'MensorTerminal',format:'mensor-analytics-query',version:1,query,...(execution?{execution:{generatedAt:execution.generatedAt,from:execution.from,to:execution.to,methodology:execution.methodology,warnings:execution.warnings,sources:execution.sources.map(({name,url,dataThrough,fetchedAt})=>({name,url,dataThrough,fetchedAt}))}}:{})},null,2);}

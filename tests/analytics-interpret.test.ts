@@ -63,8 +63,9 @@ test('historical PER keeps assets while current alternatives are distinctly date
  const out=await interpretAnalytics('Compara PER de Microsoft y Google durante tres años en EUR','',{now});assert.equal(out.query,null);assert.deepEqual(out.alternatives?.[0].query.assets,['MSFT','GOOGL']);assert.equal(out.alternatives?.[0].query.metric,'forwardPeCurrent');assert.equal(out.alternatives?.[0].query.period.range,'1y');assert.match(out.alternatives?.[0].reason??'',/actual/);const fiscal=out.alternatives?.find(idea=>idea.query.metric==='freeCashFlow')!;assert.equal(fiscal.query.denominator,'revenue');assert.deepEqual(fiscal.query.period,{range:'custom',from:'2023-11-11',to:'2026-11-11'});assert.equal(fiscal.query.currency,'EUR');
 });
 
-test('unsupported candlestick does not silently become a line and missing symbols are disclosed with independent themes',async()=>{
- const candle=await interpretAnalytics('Velas japonesas de Microsoft','',{now});assert.equal(candle.query,null);assert.equal(candle.status,'unsupported');assert.ok(candle.alternatives?.[0].query.chart==='line');
+test('candlesticks support one asset and an intraday request keeps the gap visible and missing symbols are disclosed with independent themes',async()=>{
+ const candle=await interpretAnalytics('Velas japonesas de Microsoft','',{now});assert.equal(candle.query?.chart,'candles');assert.equal(candle.query?.operation,'level');
+ const intraday=await interpretAnalytics('Velas de 1h de Microsoft','',{now});assert.equal(intraday.query,null);assert.equal(intraday.status,'unsupported');assert.ok(intraday.alternatives?.length);
  const missing=await interpretAnalytics('Compara el PER durante dos años','',{now});assert.equal(missing.query,null);assert.ok(missing.alternatives?.every(idea=>idea.reason.includes('No se identificaron')));assert.ok(missing.alternatives?.every(idea=>!idea.query.assets.includes('PER')));
 });
 test('valuation abbreviations never become phantom asset classes in alternatives',async()=>{

@@ -162,4 +162,21 @@ test('Analytics PostgreSQL enforces owned definitions, service-only access, boun
   for(const role of ['anon','authenticated']){await db.exec('set role '+role);try{await assert.rejects(rpc('list'),/permission denied/);}finally{await db.exec('reset role');}}
   assert.deepEqual((await db.query('select * from public.beta_paper_portfolios order by id')).rows,originalPortfolios);
  });
+ await t.test('builder stores new charts privately and keeps prior definitions reproducible',async()=>{
+  const previous=await rpc('list',reader);
+  await migrate('202611030001_stock_radar_cache.sql');
+  await migrate('202611290001_mensorlab_builder.sql');
+  assert.deepEqual(await rpc('list',reader),previous);
+  const save=(query:Record<string,unknown>)=>rpc('save',reader,{name:'Builder chart',requestId:randomUUID(),query});
+  const candle={...definition,assets:['MSFT'],operation:'level',chart:'candles',period:{range:'3m'}};
+  const item=await save(candle);
+  assert.deepEqual(item.query,candle);
+  await assert.rejects(rpc('delete',third,{id:item.id,revision:item.revision}),/BETA_ANALYTICS_NOT_FOUND/);
+  const moving={...definition,metric:'movingAverage',operation:'level',chart:'area',window:44};
+  assert.deepEqual((await save(moving)).query,moving);
+  const matrix={...definition,metric:'returnCorrelation',operation:'level',chart:'heatmap',currency:'USD'};
+  assert.deepEqual((await save(matrix)).query,matrix);
+  for(const invalid of [{...candle,operation:'base100'},{...candle,assets:['MSFT','SPY']},{...moving,window:1},{...moving,window:44.5},{...matrix,currency:'original'},{...matrix,chart:'bar'}])await assert.rejects(save(invalid),/BETA_ANALYTICS_INVALID/);
+  await db.exec('set role authenticated');try{await assert.rejects(rpc('list'),/permission denied/);}finally{await db.exec('reset role');}
+ });
 });

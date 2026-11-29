@@ -1,21 +1,24 @@
 /** Versioned, serializable Analytics contract. No expressions, SQL or code. */
-export type AnalyticsMetric = 'price'|'realizedVolatility'|'drawdown'|'rollingCorrelation'|'rollingBeta'|'relativeStrength'|'revenue'|'netIncome'|'grossProfit'|'operatingIncome'|'researchDevelopment'|'operatingCashFlow'|'freeCashFlow'|'capex'|'capexAI'|'cash'|'totalDebt'|'netDebt'|'equity'|'totalAssets'|'currentAssets'|'currentLiabilities'|'forwardPeCurrent'|'trailingPeCurrent'|'priceToBookCurrent'|'enterpriseToEbitdaCurrent'|'portfolioExposure';
+export type AnalyticsMetric = 'price'|'realizedVolatility'|'drawdown'|'rollingCorrelation'|'rollingBeta'|'relativeStrength'|'revenue'|'netIncome'|'grossProfit'|'operatingIncome'|'researchDevelopment'|'operatingCashFlow'|'freeCashFlow'|'capex'|'capexAI'|'cash'|'totalDebt'|'netDebt'|'equity'|'totalAssets'|'currentAssets'|'currentLiabilities'|'forwardPeCurrent'|'trailingPeCurrent'|'priceToBookCurrent'|'enterpriseToEbitdaCurrent'|'portfolioExposure'|'volume'|'turnover'|'periodReturn'|'movingAverage'|'rsi'|'returnCorrelation'|'macroSeries';
 export type AnalyticsOperation = 'level'|'base100'|'growth_yoy'|'growth_qoq'|'ratio';
 export type AnalyticsFrequency = 'daily'|'weekly'|'monthly'|'quarterly'|'annual';
+export type AnalyticsRange = '1m'|'3m'|'6m'|'ytd'|'1y'|'2y'|'5y'|'custom';
+export type AnalyticsCandle = { open:number; high:number; low:number; close:number };
+export type AnalyticsMatrix = { symbols:string[]; values:(number|null)[][]; observations:number };
 export type AnalyticsQuery = {
   version: 1;
   assets: string[];
   metric: AnalyticsMetric;
   operation: AnalyticsOperation;
   denominator?: AnalyticsMetric;
-  period: { range: '1y'|'2y'|'5y'|'custom'; from?: string; to?: string };
+  period: { range: AnalyticsRange; from?: string; to?: string };
   frequency: AnalyticsFrequency;
   currency: 'original'|'USD'|'EUR'|'GBP';
-  chart: 'line'|'bar'|'scatter';
+  chart: 'line'|'bar'|'scatter'|'area'|'candles'|'histogram'|'heatmap';
   dataKind: 'reported'|'estimate';
   portfolioId?: string;
   /** Daily observed-return window, independent of display frequency. */
-  window?:20|60|120;
+  window?:number;
   /** Explicit reference, included once among assets. */
   benchmark?:string;
 };
@@ -37,6 +40,8 @@ export type AnalyticsResult = {
   warnings:string[];
   alternatives:{label:string;reason:string;query:AnalyticsQuery}[];
   export:{chart:boolean;table:boolean;reason:string};
+  candles?: Record<string,AnalyticsCandle>;
+  matrix?: AnalyticsMatrix;
 };
 export type AnalyticsSuggestion = {
   id:string;
@@ -50,7 +55,9 @@ export type AnalyticsSuggestion = {
  * Alternatives always require a separate user selection. Optional new fields
  * keep previously stored interpretations and older clients readable. */
 export type AnalyticsInterpretation = { query:AnalyticsQuery|null; defaults:string[]; notices:string[]; interpretedBy:'rules'|'model'; model:string|null; status?:'ready'|'unsupported'|'unavailable'; request?:string; alternatives?:AnalyticsSuggestion[] };
-export type AnalyticsPriceInput = {symbol:string;currency:string|null;points:{date:string;value:number}[];source:AnalyticsSource;adjustment:'split-adjusted-price'|'unadjusted-price';notes?:string[]};
+export type AnalyticsPricePoint = {date:string;value:number; candle?:AnalyticsCandle; volume?:number|null; vwap?:number|null};
+export type AnalyticsPriceInput = {symbol:string;currency:string|null;points:AnalyticsPricePoint[];source:AnalyticsSource;adjustment:'split-adjusted-price'|'unadjusted-price';volumeUnit?:'shares'|'contracts';notes?:string[]};
+export type AnalyticsMacroInput = {symbol:string;points:{date:string;value:number}[];source:AnalyticsSource};
 export type AnalyticsFundamentalInput = {symbol:string;rows:{date:string;currency:string|null;filingDate:string|null;periodType:'3M'|'YTD'|'12M'|'instant';values:Partial<Record<AnalyticsMetric,number|null>>;valueSourceIds?:Partial<Record<AnalyticsMetric,string>>}[];source:AnalyticsSource;sources?:AnalyticsSource[];notes?:string[]};
 export type AnalyticsPortfolioInput = {id:string;currency:string;asOf:string;positions:{symbol:string;marketValue:number|null;currency:string;quantity:number;priceAt:string|null}[];equity:number|null;cash:number|null;notes:string[]};
 export type AnalyticsValuationMetric = 'forwardPeCurrent'|'trailingPeCurrent'|'priceToBookCurrent'|'enterpriseToEbitdaCurrent';
@@ -59,6 +66,8 @@ export type AnalyticsValuationInput = {symbol:string;asOf:string;quoteAt:string|
 export type AnalyticsDependencies = {
   now?:number;
   prices?:(symbol:string,from:string,to:string)=>Promise<AnalyticsPriceInput|null>;
+  marketBars?:(symbol:string,from:string,to:string)=>Promise<AnalyticsPriceInput|null>;
+  macro?:(series:string,from:string,to:string)=>Promise<AnalyticsMacroInput|null>;
   fundamentals?:(symbol:string,from:string,to:string)=>Promise<AnalyticsFundamentalInput|null>;
   valuation?:(symbol:string)=>Promise<AnalyticsValuationInput|null>;
   fx?:(fromCurrency:string,toCurrency:string,dates:string[])=>Promise<{date:string;rate:number;source?:AnalyticsSource}[]>;

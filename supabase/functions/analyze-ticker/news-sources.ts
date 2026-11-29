@@ -2,7 +2,7 @@ import type {Article} from './panels.ts';
 import {photoUrl,publisherUrl} from './news-covers.ts';
 import {newsAccess} from './news-access.ts';
 export const PRIMARY_NEWS_DOMAINS=['cnbc.com','finance.yahoo.com'];
-export const NEWS_DOMAINS=[...PRIMARY_NEWS_DOMAINS,'reuters.com','apnews.com','bloomberg.com','ft.com','wsj.com','marketwatch.com','barrons.com','eleconomista.es','eleconomista.com.mx','expansion.com','cincodias.elpais.com','rtve.es','efe.com','bbc.com','bbc.co.uk','theguardian.com','aljazeera.com','euronews.com','dw.com','france24.com','federalreserve.gov','businesswire.com','globenewswire.com','prnewswire.com','utilitydive.com','industryweek.com','investors.com'];
+export const NEWS_DOMAINS=[...PRIMARY_NEWS_DOMAINS,'reuters.com','apnews.com','bloomberg.com','ft.com','wsj.com','marketwatch.com','barrons.com','eleconomista.es','eleconomista.com.mx','expansion.com','cincodias.elpais.com','rtve.es','efe.com','bbc.com','bbc.co.uk','theguardian.com','aljazeera.com','euronews.com','dw.com','france24.com','federalreserve.gov','businesswire.com','globenewswire.com','prnewswire.com','utilitydive.com','industryweek.com','investors.com','texastribune.org','tagesschau.de','ecb.europa.eu'];
 export const SPANISH_NEWS_DOMAINS=['eleconomista.es','eleconomista.com.mx','expansion.com','cincodias.elpais.com','rtve.es','efe.com','dw.com','france24.com'];
 export const articleTime=(a:Article)=>Date.parse(a.publishedAt??a.date);
 export function fundNewsPattern(symbol:string,holdings:{symbol?:string;holdingName?:string}[],indexTerms:string[]=[]):RegExp{
@@ -27,11 +27,11 @@ export function parsePublisherRss(xml:string,now=Date.now()):Article[]{
   const date=tag(item,'pubDate')||decodeNewsText(item.match(/<pubDate\s*\/\s*>\s*<!\[CDATA\[([\s\S]*?)\]\]>/i)?.[1]??'');
   const stamp=Date.parse(date);if(!title||!publisherUrl(url)||!Number.isFinite(stamp)||stamp>now+60000||stamp<now-7*86400000)return [];
   const media=item.match(/<media:(?:content|thumbnail)\b[^>]*>/i)?.[0]??'',width=Number(media.match(/\bwidth=["'](\d+)/i)?.[1]),height=Number(media.match(/\bheight=["'](\d+)/i)?.[1]);
-  const image=media.match(/\burl=["']([^"']+)/i)?.[1];return [{title,url,source:new URL(url).hostname,date:new Date(stamp).toISOString().slice(0,10),publishedAt:new Date(stamp).toISOString(),excerpt:tag(item,'description').slice(0,650),image:width&&width<400||height&&height<220?undefined:photoUrl(image)}];
+  const image=media.match(/\burl=["']([^"']+)/i)?.[1];const source=new URL(url).hostname,headlineOnly=source==='www.texastribune.org'||source==='texastribune.org';return [{title,url,source,date:new Date(stamp).toISOString().slice(0,10),publishedAt:new Date(stamp).toISOString(),excerpt:headlineOnly?undefined:tag(item,'description').slice(0,450),image:headlineOnly||width&&width<400||height&&height<220?undefined:photoUrl(image)}];
  });
 }
 // Verified official syndication feeds supplement discovery without AI calls.
-const RSS_FEEDS=['https://www.cnbc.com/id/100003114/device/rss/rss.html','https://www.cnbc.com/id/100727362/device/rss/rss.html','https://www.cnbc.com/id/19854910/device/rss/rss.html','https://www.cnbc.com/id/15839135/device/rss/rss.html','https://www.cnbc.com/id/10000664/device/rss/rss.html','https://www.eleconomista.es/rss/rss-mercados.php','https://www.eleconomista.es/rss/rss-economia.php','https://feeds.bbci.co.uk/news/world/rss.xml','https://feeds.bbci.co.uk/news/business/rss.xml'];
+const RSS_FEEDS=['https://www.cnbc.com/id/100003114/device/rss/rss.html','https://www.cnbc.com/id/100727362/device/rss/rss.html','https://www.cnbc.com/id/19854910/device/rss/rss.html','https://www.cnbc.com/id/15839135/device/rss/rss.html','https://www.cnbc.com/id/10000664/device/rss/rss.html','https://www.eleconomista.es/rss/rss-mercados.php','https://www.eleconomista.es/rss/rss-economia.php','https://feeds.bbci.co.uk/news/world/rss.xml','https://feeds.bbci.co.uk/news/business/rss.xml','https://www.utilitydive.com/feeds/news/','https://www.texastribune.org/topics/energy/feed','https://www.euronews.com/rss?level=theme&name=business','https://www.tagesschau.de/wirtschaft/index~rss2.xml','https://www.federalreserve.gov/feeds/press_monetary.xml','https://www.ecb.europa.eu/rss/press.html'];
 async function fetchPublisherFeed(initial:string):Promise<Article[]>{
  let url=initial;const signal=AbortSignal.timeout(8000),hosts=new Set([...RSS_FEEDS.map(feed=>new URL(feed).hostname),'feeds.finance.yahoo.com']);
  try{for(let hop=0;hop<3;hop++){

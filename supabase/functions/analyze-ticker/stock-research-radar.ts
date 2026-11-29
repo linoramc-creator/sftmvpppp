@@ -4,18 +4,19 @@ import {normalizeEodhdDaily} from './eodhd-market.ts';
 import {buildAssetInsights} from './asset-insights.ts';
 import {buildIssuerResearch} from './issuer-research.ts';
 import {stdev} from './market-analytics.ts';
+import {radarMarketSignals,radarRelative,radarScore,type RadarScore} from './stock-radar-signals.ts';
 import type {ResearchMetric} from './research-types.ts';
 
 type Row=Record<string,any>;
 export type StockRadarCategory='Calidad y crecimiento'|'Mejora de expectativas'|'Fortaleza relativa';
-export type StockRadarCandidate={symbol:string;name:string;sector:string;category:StockRadarCategory;asOf:string;financialDate:string;recordDate:string;metrics:ResearchMetric[];reasons:string[];risks:string[];watchpoints:string[];evidenceCount:number};
+export type StockRadarCandidate={symbol:string;name:string;sector:string;category:StockRadarCategory;asOf:string;financialDate:string;recordDate:string;metrics:ResearchMetric[];reasons:string[];risks:string[];watchpoints:string[];evidenceCount:number;score?:RadarScore};
 export type StockResearchRadar={fetchedAt:string;asOf:string;horizonMonths:6;status:'ready'|'partial'|'unavailable';refreshing?:boolean;universe:{label:string;size:number;screened:number;coverage:string};candidates:StockRadarCandidate[];methodology:{selection:string;criteria:string[]};coverageNotes:string[]};
 export type StockRadarHistory={symbol:string;currency:string;points:{date:string;close:number;adjustedClose:number;volume:number|null}[]};
 export type StockRadarDependencies={request?:typeof eodhdGet;fundamentals?:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>;fallback?:{fundamentals:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>};now?:number};
 type UniverseEntry={symbol:string;sector:string;priority:number;screened:boolean};
 type Universe={entries:UniverseEntry[];size:number;label:string;coverage:string;partial:boolean};
 type Ranked={candidate:StockRadarCandidate;rank:number;issuer:string};
-const DAY=86400000,MAX_CANDIDATES=18,MAX_RESULTS=9;
+const DAY=86400000,MAX_CANDIDATES=18,MAX_RESULTS=12;
 const SECTOR_REFERENCE:Record<string,string>={Technology:'XLK',Industrials:'XLI',Healthcare:'XLV',Energy:'XLE','Consumer Defensive':'XLP','Consumer Cyclical':'XLY','Communication Services':'XLC','Basic Materials':'XLB',Utilities:'XLU'};
 const FINANCIAL=/financial|real estate|bank|insurance|reit/i;
 const sectorName=(value:unknown)=>{const name=text(value);return ({'Consumer Cyclicals':'Consumer Cyclical','Consumer Discretionary':'Consumer Cyclical','Consumer Staples':'Consumer Defensive','Health Care':'Healthcare','Information Technology':'Technology',Materials:'Basic Materials'} as Record<string,string>)[name]??name;};
@@ -30,7 +31,14 @@ const pct=(v:number)=>v.toLocaleString('es-ES',{maximumFractionDigits:1})+' %';
 const multiple=(v:number)=>v.toLocaleString('es-ES',{maximumFractionDigits:2})+'×';
 const canonical=(v:unknown)=>typeof v==='string'&&/^[A-Z][A-Z0-9.-]{0,16}(?:\.US)?$/i.test(v)?terminalInstrumentSymbol(v.toUpperCase()):null;
 const eligibleSector=(sector:string)=>Object.hasOwn(SECTOR_REFERENCE,sector)&&!FINANCIAL.test(sector);
-const methodology=()=>({selection:'Muestra líquida de acciones estadounidenses no financieras, con contraste de cuentas publicadas y cierres ajustados.',criteria:['Capitalización superior a 2.000 millones USD y volumen medio superior a 300.000 acciones.','Acumulados de beneficio, caja operativa y caja libre positivos en los últimos cuatro trimestres consecutivos comparables.','Ingresos del último trimestre superiores al mismo trimestre del año anterior.','Confirmación adicional: revisión del BPA ≥ 3 % en treinta días con al menos tres analistas, ventaja histórica frente al sector ≥ 3 puntos, caja libre / capitalización ≥ 3 % o mejora trimestral del margen ≥ 1 punto.','Orden por número de señales verificadas y diversificación sectorial. No es una probabilidad ni una previsión de rentabilidad.']});
+const methodology=()=>({selection:'Muestra de acciones líquidas de EE. UU. con cuentas trimestrales contrastadas. Horizonte de revisión de 6 meses.',criteria:[
+ 'Capitalización superior a 2.000 millones USD, volumen medio a 200 sesiones superior a 300.000 acciones y crecimiento interanual de ingresos.',
+ 'Cuatro trimestres consecutivos con beneficio, caja operativa y caja libre acumulados positivos.',
+ 'Se exige al menos una señal adicional: revisión del BPA de ≥3 % con tres analistas, ventaja sectorial a seis meses de ≥3 pp, caja libre/capitalización de ≥3 % o mejora trimestral del margen de caja libre de ≥1 pp.',
+ 'Puntuación sobre 100: calidad (45 %), fortaleza frente al ETF sectorial y SPY a tres meses (35 %) y estabilidad de las últimas 63 sesiones (20 %). Cada componente usa escalas lineales acotadas. Solo se publica con los tres componentes.',
+ 'Calidad: crecimiento de ingresos (0–30 %, peso 40 %), margen de caja libre (0–25 %, 35 %) y caja operativa/beneficio (0,5–1,5×, 25 %). Fortaleza: ventaja frente al sector (60 %) y SPY (40 %), entre −20 y +20 pp. Estabilidad: caída máxima (−35 a 0 %) y volatilidad anualizada (70 a 15 %), a partes iguales.',
+ 'Diversificación con un máximo de dos empresas por sector. La puntuación ordena evidencia observada y no proyecta rentabilidad.',
+]});
 export function emptyStockResearchRadar(now=Date.now(),note='No hay suficientes datos recientes para publicar una selección fundamentada.',status:StockResearchRadar['status']='unavailable'):StockResearchRadar{return {fetchedAt:new Date(now).toISOString(),asOf:new Date(now).toISOString(),horizonMonths:6,status,universe:{label:'Acciones de EE. UU. · muestra acotada',size:0,screened:0,coverage:'Sin universo verificable disponible.'},candidates:[],methodology:methodology(),coverageNotes:[note]};}
 
 async function parallel<T,R>(values:T[],count:number,fn:(value:T)=>Promise<R>):Promise<(R|null)[]>{const result:(R|null)[]=Array(values.length).fill(null);let next=0;await Promise.all(Array.from({length:Math.min(count,values.length)},async()=>{while(next<values.length){const i=next++;try{result[i]=await fn(values[i]);}catch{/* One failed issuer never invalidates the rest of the sample. */}}}));return result;}
@@ -74,20 +82,9 @@ function safeHistory(history:StockRadarHistory|null,symbol:string,now:number):St
  for(const point of history.points.slice(0,600)){const date=day(point.date,now);if(!date||date>session.today||date===session.today&&!session.closed||!finite(point.close)||point.close<=0||!finite(point.adjustedClose)||point.adjustedClose<=0)continue;rows.set(date,{date,close:point.close,adjustedClose:point.adjustedClose,volume:finite(point.volume)&&point.volume>=0?point.volume:null});}
  const points=[...rows.values()].sort((a,b)=>a.date.localeCompare(b.date));return points.length>=2&&age(points.at(-1)!.date,now)<=7?{...history,points}:null;
 }
-function relativeSixMonths(asset:StockRadarHistory|null,benchmark:StockRadarHistory|null):{value:number;from:string;to:string}|null{
- if(!asset||!benchmark||asset.currency!==benchmark.currency)return null;
- const a=new Map(asset.points.map(p=>[p.date,p.adjustedClose])),b=new Map(benchmark.points.map(p=>[p.date,p.adjustedClose])),last=asset.points.at(-1)!.date;
- // Both series must contain the same completed final session, not merely
- // overlap somewhere in the past. No latest-vs-stale return comparison.
- if(last!==benchmark.points.at(-1)!.date)return null;
- const cutoff=new Date(last+'T12:00Z'),month=cutoff.getUTCMonth();cutoff.setUTCDate(1);cutoff.setUTCMonth(month-6);const end=new Date(Date.UTC(cutoff.getUTCFullYear(),cutoff.getUTCMonth()+1,0)).getUTCDate();cutoff.setUTCDate(Math.min(Number(last.slice(8)),end));const minimum=cutoff.toISOString().slice(0,10),dates=[...a.keys()].filter(d=>b.has(d)&&d>=minimum).sort();
- if(dates.length<100||Date.parse(dates.at(-1)!)-Date.parse(dates[0])<150*DAY)return null;
- const from=dates[0],to=dates.at(-1)!;return {value:((a.get(to)!/a.get(from)!-1)-(b.get(to)!/b.get(from)!-1))*100,from,to};
-}
-
 /** Deterministic evidence, not a forecast or a recommendation. All amounts in
  * a TTM sum have the same statement currency and four consecutive quarters. */
-export function buildStockRadarCandidate(symbol:string,raw:Row|null,history:StockRadarHistory|null,benchmark:StockRadarHistory|null,now=Date.now(),screened=false):Ranked|null{
+export function buildStockRadarCandidate(symbol:string,raw:Row|null,history:StockRadarHistory|null,benchmark:StockRadarHistory|null,now=Date.now(),screened=false,marketBenchmark:StockRadarHistory|null=null):Ranked|null{
  const g=record(raw?.General),at=day(g.UpdatedAt,now),sector=sectorName(g.Sector),name=text(g.Name,240),code=eodhdSymbol(symbol)?.replace(/\.US$/,'');
  if(!raw||g.Code!==code||!/^common stock$/i.test(String(g.Type))||!name||g.CurrencyCode!=='USD'||!at||age(at,now)>45||!eligibleSector(sector))return null;
  const prices=safeHistory(history,symbol,now);if(!prices)return null;
@@ -100,7 +97,10 @@ export function buildStockRadarCandidate(symbol:string,raw:Row|null,history:Stoc
  if(profit<=0||ocf<=0||fcf<=0||fcf>ocf*1.05)return null;
  const yearAgo=quarters.find(q=>{const distance=(Date.parse(latest.period)-Date.parse(q.period))/DAY;return distance>=350&&distance<=380&&q.currency===latest.currency&&q.revenue!==null&&q.revenue>0;}),growth=yearAgo?(latest.revenue!/yearAgo.revenue!-1)*100:null;
  if(growth===null||growth<=0||growth>500)return null;
- const margin=fcf/revenue*100,conversion=ocf/profit,fcfYield=latest.currency==='USD'&&age(at,now)<=14?fcf*1e6/cap*100:null,relative=relativeSixMonths(prices,safeHistory(benchmark,SECTOR_REFERENCE[sector],now));
+ const margin=fcf/revenue*100,conversion=ocf/profit,fcfYield=latest.currency==='USD'&&age(at,now)<=14?fcf*1e6/cap*100:null;
+ const sectorReference=safeHistory(benchmark,SECTOR_REFERENCE[sector],now),marketReference=safeHistory(marketBenchmark,'SPY',now);
+ const relative=radarRelative(prices,sectorReference,6),relative1=radarRelative(prices,sectorReference,1),relative3=radarRelative(prices,sectorReference,3),market3=radarRelative(prices,marketReference,3);
+ const activity=radarMarketSignals(prices),score=radarScore(growth,margin,conversion,relative3,market3,activity.drawdown,activity.volatility);
  const estimate=age(at,now)<=14?issuer.estimates.find(e=>e.type==='quarterly'&&e.period>latest.period&&Date.parse(e.period)<=now+195*DAY&&e.currency===latest.currency&&e.eps.analysts!==null&&e.eps.analysts>=3&&e.epsTrend.current!==null&&e.epsTrend.current>0&&e.epsTrend.days30!==null&&e.epsTrend.days30>0):null;
  const revision=estimate?(estimate.epsTrend.current!/estimate.epsTrend.days30!-1)*100:null;
  const prior=quarters[1],marginImprovement=prior?.fcfMarginPct!==null&&prior?.fcfMarginPct!==undefined&&latest.fcfMarginPct!==null?latest.fcfMarginPct-prior.fcfMarginPct:null;
@@ -121,6 +121,14 @@ export function buildStockRadarCandidate(symbol:string,raw:Row|null,history:Stoc
  const forward=insights.metrics.find(m=>m.id==='forwardPe')?.value??null;if(age(at,now)<=14&&forward!==null&&forward>0)add('forwardPe','PER previsto · consenso',forward,'multiple',null,at,'Estimación');
  const changes=prices.points.slice(-21).slice(1).map((p,i)=>p.adjustedClose/prices.points.slice(-21)[i].adjustedClose-1),sd=changes.length===20?stdev(changes):null,volatility=sd===null?null:sd*Math.sqrt(252)*100;
  add('volatility20','Volatilidad · 20 sesiones',volatility,'percent',null,stamp,'Anualizada · 252 sesiones');add('close','Último cierre',prices.points.at(-1)!.close,'currency','USD',stamp,'Cierre de sesión');
+ if(relative1)add('relative1m','Frente al sector · 1 mes',relative1.value,'pp',null,relative1.to,relative1.from+' a '+relative1.to+' · '+SECTOR_REFERENCE[sector]);
+ if(relative3)add('relative3m','Frente al sector · 3 meses',relative3.value,'pp',null,relative3.to,relative3.from+' a '+relative3.to+' · '+SECTOR_REFERENCE[sector]);
+ if(market3)add('market3m','Frente al mercado · 3 meses',market3.value,'pp',null,market3.to,market3.from+' a '+market3.to+' · SPY');
+ add('drawdown63','Caída máxima · 63 sesiones',activity.drawdown,'percent',null,stamp,activity.from?activity.from+' a '+stamp:'');
+ add('volatility63','Volatilidad · 63 sesiones',activity.volatility,'percent',null,stamp,'Anualizada · 252 sesiones');
+ add('volatilityShift','Cambio de volatilidad',activity.volatilityChange,'pp',null,stamp,'Últimas 20 frente a las 20 anteriores');
+ add('dailyCash20','Efectivo negociado medio estimado',activity.cash,'currency','USD',stamp,'20 sesiones · cierre × volumen');
+ add('relativeVolume','Volumen relativo',activity.volumeRatio,'multiple',null,stamp,'Última sesión frente a las 20 anteriores');
  const reasons=[`Beneficio y caja libre acumulados positivos en los doce meses publicados hasta ${latest.period}.`,`Ingresos del último trimestre: ${pct(growth)} interanual; margen de caja libre TTM: ${pct(margin)}.`];
  if(signals.revision)reasons.push(`El BPA estimado para ${estimate!.period} se ha revisado ${pct(revision!)} en treinta días.`);
  if(signals.relative)reasons.push(`Supera a ${SECTOR_REFERENCE[sector]} en ${relative!.value.toLocaleString('es-ES',{maximumFractionDigits:1})} puntos durante seis meses de sesiones comunes.`);
@@ -131,13 +139,13 @@ export function buildStockRadarCandidate(symbol:string,raw:Row|null,history:Stoc
  if(forward!==null&&forward>35)risks.push(`El PER previsto es ${multiple(forward)}; la valoración depende de que se materialicen las estimaciones.`);
  if(volatility!==null&&volatility>45)risks.push(`Volatilidad anualizada reciente del ${pct(volatility)}; existe riesgo de oscilaciones amplias.`);
  if(revision!==null&&revision<0)risks.push(`El consenso de BPA del próximo trimestre se ha recortado ${pct(Math.abs(revision))} durante treinta días.`);
- if(relative!==null&&relative.value<0)risks.push(`Rentabilidad ajustada inferior al fondo sectorial en el último semestre comparable.`);
+ if(relative!==null&&relative.value<0)risks.push(`Variación del cierre ajustado inferior al fondo sectorial en el último semestre comparable.`);
  if(signals.margin)risks.push('La mejora del margen frente al trimestre anterior puede contener estacionalidad; debe contrastarse con períodos equivalentes.');
  if(latest.currency!=='USD')risks.push(`Las cuentas están publicadas en ${latest.currency}; no se calcula caja libre sobre capitalización USD sin conversión de divisa.`);
  if(!risks.length)risks.push('El crecimiento y los márgenes publicados pueden deteriorarse; las señales históricas no aseguran rentabilidad futura.');
  if(estimate)watchpoints.push(`Revisar el BPA estimado y su dispersión para el trimestre ${estimate.period}, sin confundirlo con un resultado publicado.`);
  const issuerId=text(g.CIK,20).replace(/^0+/,''),issuerKey=/^\d+$/.test(issuerId)?'cik:'+issuerId:'name:'+name.toLowerCase().replace(/\b(class\s+[a-z]|incorporated|inc|corporation|corp|limited|ltd|plc)\b/g,'').replace(/[^a-z0-9]/g,'');
- return {candidate:{symbol,name,sector,category:signals.revision?'Mejora de expectativas':signals.relative?'Fortaleza relativa':'Calidad y crecimiento',asOf:stamp,financialDate:latest.period,recordDate:at,metrics,reasons,risks:risks.slice(0,4),watchpoints:watchpoints.slice(0,3),evidenceCount:reasons.length},rank:3+Object.values(signals).filter(Boolean).length+(conversion>=1?1:0),issuer:issuerKey};
+ return {candidate:{symbol,name,sector,category:signals.revision?'Mejora de expectativas':signals.relative?'Fortaleza relativa':'Calidad y crecimiento',asOf:stamp,financialDate:latest.period,recordDate:at,metrics,reasons,risks:risks.slice(0,4),watchpoints:watchpoints.slice(0,3),evidenceCount:reasons.length,score},rank:3+Object.values(signals).filter(Boolean).length+(conversion>=1?1:0),issuer:issuerKey};
 }
 
 export async function loadStockResearchRadar(overrides:StockRadarDependencies={}):Promise<StockResearchRadar>{
@@ -152,9 +160,9 @@ export async function loadStockResearchRadar(overrides:StockRadarDependencies={}
  const history=async(symbol:string,currency:string)=>{const primary=await primaryHistory(symbol,currency).catch(()=>null);return primary??await overrides.fallback?.history?.(symbol,currency).catch(()=>null)??null;};
  const sample=await universe(request,fundamentals,now),result=emptyStockResearchRadar(now);result.universe={label:sample.label,size:sample.size,screened:sample.entries.length,coverage:sample.coverage};
  if(!sample.entries.length){result.coverageNotes=['No hay una muestra verificable de acciones que permita publicar candidatos.','Se excluyen financieras y REIT: los criterios de caja operativa de este radar no son comparables para esos negocios.'];return result;}
- const references=[...new Set(sample.entries.map(r=>SECTOR_REFERENCE[r.sector]).filter(Boolean))],referencesMap=new Map<string,StockRadarHistory|null>();
+ const references=['SPY',...new Set(sample.entries.map(r=>SECTOR_REFERENCE[r.sector]).filter(Boolean))],referencesMap=new Map<string,StockRadarHistory|null>();
  const [issuers]=await Promise.all([parallel(sample.entries,2,async entry=>{const [raw,prices]=await Promise.all([fundamentals(entry.symbol),history(entry.symbol,'USD')]);return {entry,raw,prices};}),parallel(references,2,async reference=>{referencesMap.set(reference,await history(reference,'USD'));return true;})]);
- const ranked=issuers.flatMap(row=>{if(!row)return [];const rawSector=sectorName(row.raw?.General?.Sector),value=buildStockRadarCandidate(row.entry.symbol,row.raw,row.prices,referencesMap.get(SECTOR_REFERENCE[rawSector])??null,now,row.entry.screened);return value?[value]:[];}).sort((a,b)=>b.rank-a.rank||b.candidate.recordDate.localeCompare(a.candidate.recordDate)||a.candidate.symbol.localeCompare(b.candidate.symbol));
+ const ranked=issuers.flatMap(row=>{if(!row)return [];const rawSector=sectorName(row.raw?.General?.Sector),value=buildStockRadarCandidate(row.entry.symbol,row.raw,row.prices,referencesMap.get(SECTOR_REFERENCE[rawSector])??null,now,row.entry.screened,referencesMap.get('SPY')??null);return value?[value]:[];}).sort((a,b)=>(b.candidate.score?.value??-1)-(a.candidate.score?.value??-1)||b.rank-a.rank||b.candidate.recordDate.localeCompare(a.candidate.recordDate)||a.candidate.symbol.localeCompare(b.candidate.symbol));
  const seen=new Set<string>(),sectorCounts=new Map<string,number>();for(const row of ranked){if(seen.has(row.issuer)||(sectorCounts.get(row.candidate.sector)??0)>=2)continue;seen.add(row.issuer);sectorCounts.set(row.candidate.sector,(sectorCounts.get(row.candidate.sector)??0)+1);result.candidates.push(row.candidate);if(result.candidates.length===MAX_RESULTS)break;}
  const available=issuers.filter(row=>row?.raw&&row.prices).length;
  result.status=result.candidates.length?(sample.partial||result.candidates.length<6||available<sample.entries.length?'partial':'ready'):'unavailable';

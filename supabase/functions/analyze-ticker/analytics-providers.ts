@@ -2,7 +2,8 @@ import {cached} from './panels.ts';
 import {eodhdFundamentalRaw,normalizeEodhdTimeseries} from './eodhd-fundamentals.ts';
 import {marketJson} from './eodhd-market-fetch.ts';
 import {regularSessionEnd} from './market-session.ts';
-import type {AnalyticsFundamentalInput,AnalyticsMetric,AnalyticsPriceInput,AnalyticsSource} from './analytics-types.ts';
+import type {AnalyticsCandle,AnalyticsFundamentalInput,AnalyticsMacroInput,AnalyticsMetric,AnalyticsPriceInput,AnalyticsPricePoint,AnalyticsSource} from './analytics-types.ts';
+import {MACRO_SERIES} from './analytics-market-catalog.ts';
 
 type Row=Record<string,any>;
 const DAY=86400000;
@@ -20,23 +21,33 @@ const STOCKS=new Set(['cash','totalDebt','netDebt','equity','totalAssets','curre
 /** Close is the provider's split-adjusted price field, never adjclose (which
  * includes distributions). EODHD's synthetic raw closes are rejected for this
  * consumer because its dividend-adjusted field is not an equivalent substitute. */
+export function analyticsCandle(open:unknown,high:unknown,low:unknown,close:unknown):AnalyticsCandle|undefined {
+  if (!finite(open)||!finite(high)||!finite(low)||!finite(close)||low<=0||low>Math.min(open,close)||high<Math.max(open,close)) return;
+  return {open,high,low,close};
+}
+
 export function normalizeAnalyticsPrices(symbol:string,input:unknown,now=Date.now()):AnalyticsPriceInput|null {
   const chart=object(input).chart?.result?.[0],meta=chart?.meta,quote=chart?.indicators?.quote?.[0];
   if(!meta||String(meta.symbol).toUpperCase()!==symbol||!Array.isArray(chart.timestamp)||!Array.isArray(quote?.close)||!money(meta.currency)||meta._provider==='eodhd'&&!['INDEX','CURRENCY','CRYPTOCURRENCY'].includes(meta.instrumentType))return null;
   let zone=meta.exchangeTimezoneName;try{new Intl.DateTimeFormat('en',{timeZone:zone});}catch{return null;}
   if(typeof zone!=='string')return null;
-  const date=(ms:number)=>new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(ms),today=date(now);
+  const format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const date=(ms:number)=>format.format(ms),today=date(now);
   const end=regularSessionEnd(meta,symbol),complete=end!==null&&end*1000<=now&&date(end*1000)===today;
-  const points=new Map<string,number>(),conflicts=new Set<string>();
+  const eod=meta._provider==='eodhd';
+  const volumeUnit:AnalyticsPriceInput['volumeUnit']=['EQUITY','ETF'].includes(meta.instrumentType)?'shares':meta.instrumentType==='FUTURE'?'contracts':undefined;
+  const points=new Map<string,AnalyticsPricePoint>(),conflicts=new Set<string>();
   for(let i=0;i<Math.min(5000,chart.timestamp.length);i++){
     const t=chart.timestamp[i],value=quote.close[i];if(!finite(t)||t<=0||t*1000>now||!finite(value)||value<=0)continue;
     const d=date(t*1000);if(!day(d)||d>today||d===today&&!complete)continue;
-    if(points.has(d)){if(t===meta.regularMarketTime)continue;if(points.get(d)!==value)conflicts.add(d);continue;}points.set(d,value);
+    if(points.has(d)){if(t===meta.regularMarketTime)continue;if(points.get(d)?.value!==value)conflicts.add(d);continue;}
+    const candle=eod?undefined:analyticsCandle(quote.open?.[i],quote.high?.[i],quote.low?.[i],value);
+    const size=quote.volume?.[i],volume=volumeUnit&&finite(size)&&size>=0?size:null;
+    points.set(d,{date:d,value,...(candle?{candle}:{}),...(volume!==null?{volume}:{})});
   }
-  const rows=[...points].filter(([d])=>!conflicts.has(d)).map(([date,value])=>({date,value})).sort((a,b)=>a.date.localeCompare(b.date));
+  const rows=[...points.values()].filter(point=>!conflicts.has(point.date)).sort((a,b)=>a.date.localeCompare(b.date));
   if(!rows.length)return null;
-  const eod=meta._provider==='eodhd';
-  return {symbol,currency:meta.currency,points:rows,source:source((eod?'eodhd':'yahoo')+':price:'+symbol,eod?'EODHD · cierre de índice/divisa':'Yahoo Finance · cierre de precio',eod?'https://eodhd.com/financial-apis/eod-historical-data-api':'https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/history/',rows.at(-1)!.date,now),adjustment:'split-adjusted-price',notes:[]};
+  return {symbol,currency:meta.currency,points:rows,source:source((eod?'eodhd':'yahoo')+':price:'+symbol,eod?'EODHD · índice/divisa':'Yahoo Finance',eod?'https://eodhd.com/financial-apis/eod-historical-data-api':'https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/history/',rows.at(-1)!.date,now),adjustment:'split-adjusted-price',...(volumeUnit?{volumeUnit}:{}),notes:[]};
 }
 export async function analyticsPrices(symbol:string,from:string,to:string):Promise<AnalyticsPriceInput|null>{
   if(!symbolOk(symbol)||!day(from)||!day(to))return null;
@@ -45,6 +56,64 @@ export async function analyticsPrices(symbol:string,from:string,to:string):Promi
     const url=`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=1d&events=splits`;
     const raw=await marketJson(url,{headers:{'User-Agent':'Mozilla/5.0'},redirect:'error'},{timeoutMs:10000,acceptPrimary:value=>normalizeAnalyticsPrices(symbol,value,now)!==null});
     return normalizeAnalyticsPrices(symbol,raw,now);
+  });
+}
+
+export function normalizeMassiveAnalyticsBars(symbol:string,input:unknown,now=Date.now()):AnalyticsPriceInput|null {
+  const data=object(input);
+  if (data.ticker!==symbol||data.adjusted!==true||!Array.isArray(data.results)) return null;
+  const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+  const today=calendar.format(now),points=new Map<string,AnalyticsPricePoint>();
+  for (const row of data.results.slice(0,4000)) {
+    if (!finite(row?.t)||row.t<=0||row.t>=now) continue;
+    const date=calendar.format(row.t),candle=analyticsCandle(row.o,row.h,row.l,row.c);
+    // This feed may include extended-hours trades. Exclude the current date.
+    if (!candle||date>=today) continue;
+    points.set(date,{date,value:candle.close,candle,volume:finite(row.v)&&row.v>=0?row.v:null});
+  }
+  const sorted=[...points.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  if (!sorted.length) return null;
+  return {symbol,currency:'USD',points:sorted,source:source('massive:bars:'+symbol,'Massive','https://massive.com/docs/rest/stocks/aggregates/custom-bars',sorted.at(-1)!.date,now),adjustment:'split-adjusted-price',volumeUnit:'shares',notes:['Sesiones cerradas del agregado diario de Massive; puede incluir negociación fuera del horario regular.']};
+}
+
+export async function analyticsMarketBars(symbol:string,from:string,to:string):Promise<AnalyticsPriceInput|null> {
+  return cached('analytics-bars-v2:'+symbol+':'+from+':'+to,300000,async()=>{
+    const base=await analyticsPrices(symbol,from,to).catch(()=>null);
+    if (base?.points.some(point=>point.candle&&point.date>=from&&point.date<=to)) return base;
+    const key=(globalThis as {Deno?:{env:{get:(name:string)=>string|undefined}}}).Deno?.env.get('MASSIVE_API_KEY');
+    // A listed US symbol without a market suffix uses the US aggregates
+    // endpoint. A conflicting explicit quote identity always wins.
+    if (!key||!/^[A-Z]{1,6}$/.test(symbol)||base&&(base.currency!=='USD'||base.volumeUnit!=='shares')) return base;
+    const path=[symbol,'range','1','day',from,to].map(encodeURIComponent).join('/');
+    const raw=await boundedJson('https://api.massive.com/v2/aggs/ticker/'+path+'?adjusted=true&sort=asc&limit=4000',{Authorization:'Bearer '+key},1500000);
+    return normalizeMassiveAnalyticsBars(symbol,raw)??base;
+  });
+}
+
+export async function analyticsMacroSeries(id:string,from:string,to:string):Promise<AnalyticsMacroInput|null> {
+  if (!Object.hasOwn(MACRO_SERIES,id)||!day(from)||!day(to)) return null;
+  return cached('analytics-fred-v1:'+id+':'+from+':'+to,3600000,async()=>{
+    const params=new URLSearchParams({id,cosd:from,coed:to});
+    const response=await fetch('https://fred.stlouisfed.org/graph/fredgraph.csv?'+params,{redirect:'error',signal:AbortSignal.timeout(9000)});
+    if (!response.ok) {await response.body?.cancel();return null;}
+    const reader=response.body?.getReader();
+    if(!reader)return null;
+    const decoder=new TextDecoder();
+    let csv='',size=0;
+    try {
+      for(;;){
+        const chunk=await reader.read();
+        if(chunk.done)break;
+        size+=chunk.value.byteLength;
+        if(size>200000)return null;
+        csv+=decoder.decode(chunk.value,{stream:true});
+      }
+      csv+=decoder.decode();
+    }finally{await reader.cancel().catch(()=>{});}
+    const [header,...lines]=csv.trim().split(/\r?\n/);
+    if (header?.trim()!=='observation_date,'+id&&header?.trim()!=='DATE,'+id) return null;
+    const points=lines.slice(0,4000).flatMap(line=>{const [date,raw]=line.split(','),value=number(raw);return day(date)&&date>=from&&date<=to&&value!==null?[{date,value}]:[];});
+    return points.length?{symbol:id,points,source:source('fred:'+id,'FRED','https://fred.stlouisfed.org/series/'+id,points.at(-1)!.date,Date.now())}:null;
   });
 }
 

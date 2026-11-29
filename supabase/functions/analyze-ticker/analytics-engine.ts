@@ -1,6 +1,7 @@
-import type {AnalyticsDependencies,AnalyticsFrequency,AnalyticsFundamentalInput,AnalyticsMetric,AnalyticsPoint,AnalyticsQuery,AnalyticsResult,AnalyticsSeries,AnalyticsSource} from './analytics-types.ts';
-import {analyticsFundamentals,analyticsPrices,analyticsFx} from './analytics-providers.ts';
+import type {AnalyticsCandle,AnalyticsDependencies,AnalyticsFrequency,AnalyticsFundamentalInput,AnalyticsMetric,AnalyticsPoint,AnalyticsPriceInput,AnalyticsPricePoint,AnalyticsQuery,AnalyticsResult,AnalyticsSeries,AnalyticsSource} from './analytics-types.ts';
+import {analyticsCandle,analyticsFundamentals,analyticsPrices,analyticsFx,analyticsMacroSeries,analyticsMarketBars} from './analytics-providers.ts';
 import {analyticsValuation} from './analytics-valuation.ts';
+import {ANALYTICS_MARKET_METRICS,ANALYTICS_WINDOWS,CHART_LABELS,MACRO_SERIES,chartOptions,periodKey} from './analytics-market-catalog.ts';
 export type {AnalyticsQuery,AnalyticsResult,AnalyticsDependencies} from './analytics-types.ts';
 
 export class AnalyticsValidationError extends Error {
@@ -9,6 +10,10 @@ export class AnalyticsValidationError extends Error {
 }
 export const ANALYTICS_CATALOG = {
   price:{label:'Precio de cierre',kind:'price'},realizedVolatility:{label:'Volatilidad realizada móvil',kind:'computed-price'},drawdown:{label:'Drawdown desde máximo de cierre',kind:'computed-price'},rollingCorrelation:{label:'Correlación móvil',kind:'computed-price'},rollingBeta:{label:'Beta móvil',kind:'computed-price'},relativeStrength:{label:'Fortaleza relativa',kind:'computed-price'},revenue:{label:'Ingresos',kind:'flow'},netIncome:{label:'Beneficio neto',kind:'flow'},grossProfit:{label:'Beneficio bruto',kind:'flow'},operatingIncome:{label:'Beneficio operativo',kind:'flow'},researchDevelopment:{label:'Investigación y desarrollo',kind:'flow'},operatingCashFlow:{label:'Flujo de caja operativo',kind:'flow'},freeCashFlow:{label:'Flujo de caja libre',kind:'flow'},capex:{label:'CapEx total',kind:'flow'},capexAI:{label:'CapEx específico de IA',kind:'unavailable'},cash:{label:'Efectivo y equivalentes',kind:'stock'},totalDebt:{label:'Deuda total',kind:'stock'},netDebt:{label:'Deuda neta',kind:'stock'},currentAssets:{label:'Activos corrientes',kind:'stock'},currentLiabilities:{label:'Pasivos corrientes',kind:'stock'},forwardPeCurrent:{label:'PER forward · instantánea actual',kind:'snapshot'},trailingPeCurrent:{label:'PER TTM · instantánea actual',kind:'snapshot'},priceToBookCurrent:{label:'Precio / valor contable · actual',kind:'snapshot'},enterpriseToEbitdaCurrent:{label:'EV / EBITDA · actual',kind:'snapshot'},equity:{label:'Patrimonio neto',kind:'stock'},totalAssets:{label:'Activos totales',kind:'stock'},portfolioExposure:{label:'Exposición del portfolio',kind:'portfolio'},
+  volume:{label:'Volumen negociado',kind:'market'},turnover:{label:'Efectivo negociado estimado',kind:'market'},
+  periodReturn:{label:'Variación del precio por período',kind:'market'},movingAverage:{label:'Precio y media móvil simple',kind:'market'},
+  rsi:{label:'Índice de fuerza relativa · RSI de Wilder',kind:'market'},returnCorrelation:{label:'Correlación de variaciones de precio',kind:'market'},
+  macroSeries:{label:'Series macroeconómicas',kind:'market'},
 } as const;
 const METRICS=new Set(Object.keys(ANALYTICS_CATALOG));
 const OPS=new Set(['level','base100','growth_yoy','growth_qoq','ratio']);
@@ -31,22 +36,32 @@ const noExtra=(v:Record<string,unknown>,allowed:string[])=>{if(Object.keys(v).so
  * become provider URLs, expressions, generated code or database statements. */
 export function validateAnalyticsQuery(input:unknown):AnalyticsQuery {
   const r=object(input);noExtra(r,['version','assets','metric','operation','denominator','period','frequency','currency','chart','dataKind','portfolioId','window','benchmark']);
-  if(r.version!==1||!METRICS.has(String(r.metric))||!OPS.has(String(r.operation))||!FREQ.has(String(r.frequency))||!['original','USD','EUR','GBP'].includes(String(r.currency))||!['line','bar','scatter'].includes(String(r.chart))||r.dataKind!==(r.metric==='forwardPeCurrent'?'estimate':'reported'))throw new AnalyticsValidationError('Revisa la métrica, operación, frecuencia y tipo de datos. Las previsiones solo se admiten en la instantánea forward identificada del catálogo.');
+  if(r.version!==1||!METRICS.has(String(r.metric))||!OPS.has(String(r.operation))||!FREQ.has(String(r.frequency))||!['original','USD','EUR','GBP'].includes(String(r.currency))||!Object.hasOwn(CHART_LABELS,String(r.chart))||r.dataKind!==(r.metric==='forwardPeCurrent'?'estimate':'reported'))throw new AnalyticsValidationError('Revisa la métrica, operación, frecuencia y tipo de datos. Las previsiones solo se admiten en la instantánea forward identificada del catálogo.');
   if(!Array.isArray(r.assets)||r.assets.length>8||r.assets.some(s=>!symbol(s)))throw new AnalyticsValidationError('Indica hasta ocho símbolos válidos.');
   const assets=[...new Set((r.assets as string[]).map(s=>s==='GOOG'?'GOOGL':s))];
   if(r.metric!=='portfolioExposure'&&!assets.length)throw new AnalyticsValidationError('Selecciona al menos un activo.');
   if(r.portfolioId!==undefined&&(typeof r.portfolioId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.portfolioId)))throw new AnalyticsValidationError('El identificador de portfolio no es válido.');
   if(r.metric!=='portfolioExposure'&&r.portfolioId!==undefined)throw new AnalyticsValidationError('El portfolio solo se utiliza para analizar sus exposiciones.');
   const p=object(r.period);noExtra(p,['range','from','to']);
-  if(!['1y','2y','5y','custom'].includes(String(p.range)))throw new AnalyticsValidationError('Elige un periodo de uno, dos o cinco años, o fechas concretas.');
+  if(!['1m','3m','6m','ytd','1y','2y','5y','custom'].includes(String(p.range)))throw new AnalyticsValidationError('Elige un periodo móvil, el año en curso o fechas concretas.');
   if(p.range==='custom'){
     if(!day(p.from)||!day(p.to)||p.from>p.to||Date.parse(p.to)-Date.parse(p.from)>10*366*DAY)throw new AnalyticsValidationError('Las fechas deben ser válidas, ordenadas y cubrir como máximo diez años.');
   }else if(p.from!==undefined||p.to!==undefined)throw new AnalyticsValidationError('Un periodo móvil no admite fechas fijas ocultas.');
   const metric=r.metric as AnalyticsMetric,operation=r.operation as AnalyticsQuery['operation'];
-  const snapshot=ANALYTICS_VALUATION_METRICS.has(metric),advanced=ANALYTICS_PRICE_STUDIES.has(metric),rolling=ROLLING_METRICS.has(metric),related=RELATION_METRICS.has(metric);
+  const snapshot=ANALYTICS_VALUATION_METRICS.has(metric),advanced=ANALYTICS_PRICE_STUDIES.has(metric),market=ANALYTICS_MARKET_METRICS.has(metric),rolling=ANALYTICS_WINDOWS.has(metric),related=RELATION_METRICS.has(metric);
   if(advanced&&(operation!=='level'||!['daily','weekly','monthly'].includes(String(r.frequency))))throw new AnalyticsValidationError('Los estudios de riesgo y relaciones utilizan nivel y frecuencia de visualización diaria, semanal o mensual.');
-  if(rolling&&r.window!==undefined&&![20,60,120].includes(r.window as number))throw new AnalyticsValidationError('Elige una ventana de 20, 60 o 120 variaciones de cierres observados.');
-  if(!rolling&&r.window!==undefined)throw new AnalyticsValidationError('La ventana solo se utiliza para volatilidad, correlación o beta móviles.');
+  if(rolling&&r.window!==undefined&&(!Number.isInteger(r.window)||Number(r.window)<5||Number(r.window)>252))throw new AnalyticsValidationError('Elige una ventana de entre 5 y 252 sesiones.');
+  if(!rolling&&r.window!==undefined)throw new AnalyticsValidationError('La métrica seleccionada no utiliza una ventana móvil.');
+  if(market&&(operation!=='level'||!['daily','weekly','monthly'].includes(String(r.frequency))))throw new AnalyticsValidationError('Usa nivel y frecuencia diaria, semanal o mensual para esta métrica.');
+  if(metric==='returnCorrelation'&&(assets.length<2||r.currency==='original'))throw new AnalyticsValidationError('El mapa de correlación requiere al menos dos activos y una moneda común.');
+  if(metric==='macroSeries'){
+    if(r.currency!=='original'||assets.some(id=>!Object.hasOwn(MACRO_SERIES,id)))throw new AnalyticsValidationError('Elige series macro del catálogo; sus unidades se conservan.');
+    if(new Set(assets.map(id=>MACRO_SERIES[id as keyof typeof MACRO_SERIES].unit)).size>1)throw new AnalyticsValidationError('Usa series macro con la misma unidad en cada gráfico.');
+  }
+  if(metric==='volume'&&r.currency!=='original')throw new AnalyticsValidationError('El volumen se expresa en unidades negociadas, sin conversión de divisa.');
+  if(r.chart==='candles'||r.chart==='histogram'||r.chart==='heatmap'||metric==='returnCorrelation'){
+    if(!chartOptions({metric,operation,assets,currency:r.currency as AnalyticsQuery['currency']}).includes(r.chart as AnalyticsQuery['chart']))throw new AnalyticsValidationError('Elige un gráfico compatible con la métrica, los activos y la moneda.');
+  }
   const benchmark=typeof r.benchmark==='string'&&r.benchmark==='GOOG'?'GOOGL':r.benchmark;
   if(related&&(!symbol(benchmark)||!assets.includes(benchmark)||assets.length<2||r.currency==='original'))throw new AnalyticsValidationError('Incluye una referencia explícita entre al menos dos activos y elige USD, EUR o GBP para homogeneizar la divisa.');
   if(!related&&r.benchmark!==undefined)throw new AnalyticsValidationError('La referencia solo se admite para correlación móvil, beta móvil o fortaleza relativa.');
@@ -54,14 +69,14 @@ export function validateAnalyticsQuery(input:unknown):AnalyticsQuery {
   if(metric==='price'&&(!['daily','weekly','monthly'].includes(String(r.frequency))||!['level','base100'].includes(operation)))throw new AnalyticsValidationError('Los precios admiten niveles o base 100 con frecuencia diaria, semanal o mensual.');
   if(metric==='portfolioExposure'&&(operation!=='level'||r.frequency!=='daily'||r.chart!=='bar'||assets.length))throw new AnalyticsValidationError('La exposición utiliza las posiciones actuales del portfolio, sin una cartera duplicada. Usa barras, nivel y frecuencia diaria.');
   if(metric==='portfolioExposure'&&r.currency!=='original')throw new AnalyticsValidationError('La exposición reutiliza la moneda de la valoración existente. Selecciona moneda original.');
-  if(!['price','portfolioExposure'].includes(metric)&&!advanced&&!snapshot&&!['quarterly','annual'].includes(String(r.frequency)))throw new AnalyticsValidationError('Los fundamentales publicados admiten frecuencia trimestral o anual.');
+  if(!['price','portfolioExposure'].includes(metric)&&!advanced&&!market&&!snapshot&&!['quarterly','annual'].includes(String(r.frequency)))throw new AnalyticsValidationError('Los fundamentales publicados admiten frecuencia trimestral o anual.');
   if(metric!=='price'&&operation==='base100')throw new AnalyticsValidationError('La base 100 inicial está disponible para precios de cierre.');
   if(operation==='growth_qoq'&&r.frequency!=='quarterly')throw new AnalyticsValidationError('El crecimiento entre trimestres requiere datos trimestrales.');
   if(operation==='ratio'){
     if(!METRICS.has(String(r.denominator))||!RATIO_PAIRS.has(metric+'/'+r.denominator))throw new AnalyticsValidationError('Ese ratio no tiene una combinación compatible en el catálogo.');
   }else if(r.denominator!==undefined)throw new AnalyticsValidationError('El denominador solo se admite para un ratio.');
   if(metric==='capexAI'&&operation==='ratio')throw new AnalyticsValidationError('No hay un desglose normalizado de CapEx de IA para formar ese ratio.');
-  return {version:1,assets,metric,operation,...(operation==='ratio'?{denominator:r.denominator as AnalyticsMetric}:{}),period:{range:p.range as AnalyticsQuery['period']['range'],...(p.range==='custom'?{from:p.from as string,to:p.to as string}:{})},frequency:r.frequency as AnalyticsFrequency,currency:r.currency as AnalyticsQuery['currency'],chart:r.chart as AnalyticsQuery['chart'],dataKind:metric==='forwardPeCurrent'?'estimate':'reported',...(r.portfolioId?{portfolioId:r.portfolioId as string}:{}),...(rolling?{window:(r.window??20) as 20|60|120}:{}),...(related?{benchmark:benchmark as string}:{})};
+  return {version:1,assets,metric,operation,...(operation==='ratio'?{denominator:r.denominator as AnalyticsMetric}:{}),period:{range:p.range as AnalyticsQuery['period']['range'],...(p.range==='custom'?{from:p.from as string,to:p.to as string}:{})},frequency:r.frequency as AnalyticsFrequency,currency:r.currency as AnalyticsQuery['currency'],chart:r.chart as AnalyticsQuery['chart'],dataKind:metric==='forwardPeCurrent'?'estimate':'reported',...(r.portfolioId?{portfolioId:r.portfolioId as string}:{}),...(rolling?{window:Number(r.window??(metric==='rsi'?14:20))}:{}),...(related?{benchmark:benchmark as string}:{})};
 }
 export function analyticsBounds(query:AnalyticsQuery,now=Date.now()):{from:string;to:string} {
   const to=new Date(now).toISOString().slice(0,10);
@@ -69,7 +84,14 @@ export function analyticsBounds(query:AnalyticsQuery,now=Date.now()):{from:strin
     if(query.period.to!>to)throw new AnalyticsValidationError('Las previsiones y las fechas futuras no forman parte de este catálogo.');
     return {from:query.period.from!,to:query.period.to!};
   }
-  const from=new Date(to+'T00:00:00Z');from.setUTCFullYear(from.getUTCFullYear()-Number(query.period.range.slice(0,-1)));
+  const from=new Date(to+'T00:00:00Z');
+  if(query.period.range==='ytd')from.setUTCMonth(0,1);
+  else {
+    const months=Number(query.period.range.slice(0,-1))*(query.period.range.endsWith('y')?12:1);
+    const dayOfMonth=from.getUTCDate();from.setUTCDate(1);from.setUTCMonth(from.getUTCMonth()-months);
+    const lastDay=new Date(Date.UTC(from.getUTCFullYear(),from.getUTCMonth()+1,0)).getUTCDate();
+    from.setUTCDate(Math.min(dayOfMonth,lastDay));
+  }
   return {from:from.toISOString().slice(0,10),to};
 }
 const sourceOk=(s:AnalyticsSource|undefined)=>Boolean(s&&typeof s.id==='string'&&s.id.length<=100&&typeof s.name==='string'&&s.name.length<=200&&/^https:\/\//.test(s.url)&&typeof s.fetchedAt==='string'&&Number.isFinite(Date.parse(s.fetchedAt)));
@@ -90,10 +112,10 @@ function finish(result:AnalyticsResult):AnalyticsResult {
   const dates=[...new Set(result.series.flatMap(s=>s.points.map(p=>p.date)))].sort();
   const maps=result.series.map(s=>new Map(s.points.map(p=>[p.date,p.value])));
   result.table=dates.map(date=>({date,values:Object.fromEntries(result.series.map((s,i)=>[s.id,maps[i].get(date)??null]))}));
-  const count=result.series.reduce((sum,s)=>sum+s.points.filter(p=>p.value!==null).length,0);
+  const count=result.matrix?result.matrix.values.reduce((sum,row)=>sum+row.filter(finite).length,0):result.series.reduce((sum,s)=>sum+s.points.filter(p=>p.value!==null).length,0);
   result.status=!count?'unavailable':result.series.some(s=>s.status!=='complete')||result.warnings.length?'partial':'complete';
   result.sources=[...new Map(result.sources.map(s=>[s.id,s])).values()];
-  const used=result.sources.filter(source=>result.series.some(series=>series.points.some(p=>p.value!==null&&(p.sourceId===source.id||p.sourceIds?.includes(source.id)))));
+  const used=result.matrix?result.sources:result.sources.filter(source=>result.series.some(series=>series.points.some(p=>p.value!==null&&(p.sourceId===source.id||p.sourceIds?.includes(source.id)))));
   const table=count>0&&used.length>0&&used.every(s=>s.exportAllowed);
   result.export={chart:count>0,table,reason:!count?'No hay observaciones para exportar.':table?'Exportación para uso autorizado; conserva atribución, definición y metodología.':'El gráfico derivado se puede descargar para uso personal. La exportación de la tabla de datos está desactivada porque no se han acreditado sus derechos de redistribución.'};
   return result;
@@ -107,18 +129,190 @@ function cleanPrices(input:unknown,from:string,to:string):{date:string;value:num
 function samplePrices(points:{date:string;value:number}[],frequency:AnalyticsFrequency){
   if(frequency==='daily')return points;
   const groups=new Map<string,typeof points[number]>();
-  for(const p of points){const d=new Date(p.date+'T12:00:00Z');if(frequency==='weekly')d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);const key=frequency==='weekly'?d.toISOString().slice(0,10):p.date.slice(0,7);groups.set(key,p);}
+  for(const p of points)groups.set(periodKey(p.date,frequency),p);
   return [...groups.values()];
 }
-async function priceResult(result:AnalyticsResult,deps:AnalyticsDependencies,now:number){
+
+function asPoint(date:string,value:number|null,sourceIds:string[],money:string|null=null):AnalyticsPoint {
+  return {date,value,currency:money,periodType:'price',status:value===null?'missing':'available',sourceId:sourceIds[0]??'',sourceIds};
+}
+
+function marketSeries(symbol:string,label:string,unit:string,points:AnalyticsPoint[],sourceIds:string[],notes:string[],currency:string|null=null,id=symbol):AnalyticsSeries {
+  return {id,symbol,label,unit,currency,points,sourceIds,notes,status:points.some(point=>point.value!==null)?points.some(point=>point.value===null)||notes.length?'partial':'complete':'unavailable'};
+}
+
+function grouped<T extends {date:string}>(points:T[],frequency:AnalyticsFrequency):T[][] {
+  const map=new Map<string,T[]>();
+  for(const point of points){
+    const key=periodKey(point.date,frequency);
+    const bucket=map.get(key)??[];
+    bucket.push(point);
+    map.set(key,bucket);
+  }
+  return [...map.values()];
+}
+
+function safeBars(raw:AnalyticsPriceInput,from:string,to:string):AnalyticsPricePoint[]{
+  const first=new Map<string,AnalyticsPricePoint>(),conflicts=new Set<string>();
+  for(const point of raw.points.slice(0,4000)){
+    const previous=first.get(point.date);
+    if(!previous){first.set(point.date,point);continue;}
+    const firstBar=previous.candle,secondBar=point.candle;
+    if(previous.value!==point.value||previous.volume!==point.volume||
+      firstBar?.open!==secondBar?.open||firstBar?.high!==secondBar?.high||firstBar?.low!==secondBar?.low||firstBar?.close!==secondBar?.close)conflicts.add(point.date);
+  }
+  return cleanPrices(raw.points,from,to).filter(point=>!conflicts.has(point.date)).map(point=>({...first.get(point.date),...point}));
+}
+
+async function barsResult(result:AnalyticsResult,deps:AnalyticsDependencies) {
+  const q=result.query,load=deps.marketBars??deps.prices??analyticsMarketBars;
+  const candles=q.chart==='candles',turnover=q.metric==='turnover';
+  const readings=await Promise.all(q.assets.map(symbol=>load(symbol,result.from,result.to).catch(()=>null)));
+  if(candles)result.candles={};
+  const volumeUnits=new Set(readings.flatMap(raw=>raw?.volumeUnit?[raw.volumeUnit]:[]));
+  if(q.metric==='volume'&&volumeUnits.size>1)result.warnings.push('Acciones y contratos tienen unidades distintas. Selecciona activos de la misma clase.');
+  for(const [i,symbol] of q.assets.entries()){
+    const raw=readings[i];
+    if(!raw||raw.symbol!==symbol||!sourceOk(raw.source)){
+      result.series.push(emptySeries(symbol,q,'Histórico de negociación no disponible.'));
+      continue;
+    }
+    const notes=[...(raw.notes??[])],ids=[raw.source.id],bars=safeBars(raw,result.from,result.to);
+    result.sources.push(raw.source);
+    if(candles){
+      const points=grouped(bars,q.frequency).map(bucket=>{
+        const last=bucket.at(-1)!,date=last.date;
+        const valid=bucket.map(point=>point.candle&&analyticsCandle(point.candle.open,point.candle.high,point.candle.low,point.value));
+        if(valid.some(bar=>!bar))return asPoint(date,null,ids,raw.currency);
+        const ohlc=valid as AnalyticsCandle[];
+        result.candles![date]={open:ohlc[0].open,high:Math.max(...ohlc.map(bar=>bar.high)),low:Math.min(...ohlc.map(bar=>bar.low)),close:last.value};
+        return asPoint(date,last.value,ids,raw.currency);
+      });
+      if(points.some(point=>point.value===null)||!points.length)notes.push('Faltan precios de apertura, máximo o mínimo para algunas velas.');
+      result.series.push(marketSeries(symbol,symbol,raw.currency??'precio',points,ids,notes,raw.currency));
+      continue;
+    }
+    if(!raw.volumeUnit||turnover&&(raw.volumeUnit!=='shares'||!raw.currency)||!turnover&&volumeUnits.size>1){
+      result.series.push(emptySeries(symbol,q,'No hay unidades de negociación comparables para este activo.'));
+      continue;
+    }
+    const native=bars.map(bar=>({date:bar.date,value:finite(bar.volume)&&bar.volume>=0?bar.volume*(turnover?bar.value:1):null}));
+    let converted=new Map(native.filter(item=>finite(item.value)).map(item=>[item.date,item.value as number]));
+    if(turnover&&q.currency!=='original'&&raw.currency!==q.currency){
+      const fx=await convertDated([...converted].map(([date,value])=>({date,value})),raw.currency!,q.currency,deps);
+      converted=new Map(fx.points.map(item=>[item.date,item.value]));
+      ids.push(...fx.sources.map(item=>item.id));result.sources.push(...fx.sources);
+      if(fx.points.length<native.length)notes.push('Algunas sesiones no tienen una conversión de divisa verificable.');
+    }
+    const money=turnover?(q.currency==='original'?raw.currency:q.currency):null;
+    const points=grouped(native,q.frequency).map(bucket=>{
+      const values=bucket.map(item=>converted.get(item.date));
+      return asPoint(bucket.at(-1)!.date,values.every(finite)?values.reduce((sum,value)=>sum+value,0):null,ids,money);
+    });
+    result.series.push(marketSeries(symbol,symbol,turnover?money??'moneda desconocida':raw.volumeUnit==='shares'?'acciones':'contratos',points,ids,notes,money));
+  }
+  if(candles){
+    result.methodology.push('Apertura y cierre de la primera y última sesión del período, máximo y mínimo de los OHLC observados.');
+    if(!Object.keys(result.candles!).length)result.alternatives.push({label:'Ver cierres en línea',reason:'La serie de cierres puede estar disponible aunque falten las velas.',query:{...q,chart:'line'}});
+  }else result.methodology.push(turnover?'Aproximación por sesión: precio de cierre × volumen; se suman las sesiones observadas.':'Volumen publicado, sumado por período sin imputar sesiones ausentes.');
+}
+
+function simpleReturns(points:{date:string;value:number}[],frequency:AnalyticsFrequency){
+  const sampled=samplePrices(points,frequency),maxGap={daily:7,weekly:14,monthly:62,quarterly:120,annual:400}[frequency];
+  return sampled.slice(1).map((point,i)=>{
+    const previous=sampled[i];
+    return {date:point.date,from:previous.date,value:Date.parse(point.date)-Date.parse(previous.date)<=maxGap*DAY?(point.value/previous.value-1)*100:null};
+  });
+}
+
+async function transformedMarketResult(result:AnalyticsResult,deps:AnalyticsDependencies,now:number){
+  const q=result.query,window=q.window??20;
+  const daily=makeResult({...q,chart:'line',metric:'price',operation:'level',frequency:'daily',window:undefined},now);
+  const buffer=q.metric==='rsi'||q.metric==='movingAverage'?window*3+14:70;
+  daily.from=new Date(Date.parse(result.from)-buffer*DAY).toISOString().slice(0,10);
+  await priceResult(daily,deps,now,true);
+  result.sources.push(...daily.sources);result.warnings.push(...daily.warnings);
+  const returnsBySymbol=new Map<string,Map<string,number>>();
+  for(const row of daily.series){
+    const ids=row.sourceIds,money=row.currency;
+    const closes=row.points.flatMap(point=>finite(point.value)&&point.value>0?[{date:point.date,value:point.value}]:[]);
+    if(q.metric==='periodReturn'||q.metric==='returnCorrelation'){
+      const changes=simpleReturns(closes,q.frequency).filter(point=>point.date>=result.from&&point.date<=result.to);
+      returnsBySymbol.set(row.symbol,new Map(changes.flatMap(point=>point.value===null?[]:[[point.from+'/'+point.date,point.value]])));
+      if(q.metric==='periodReturn')result.series.push(marketSeries(row.symbol,row.label,'%',changes.map(point=>asPoint(point.date,point.value,ids)),ids,row.notes));
+      continue;
+    }
+    let start=0,averageGain=0,averageLoss=0;
+    const derived=closes.map((point,i)=>{
+      if(i>0&&Date.parse(point.date)-Date.parse(closes[i-1].date)>7*DAY){start=i;averageGain=0;averageLoss=0;}
+      let value:number|null=null;
+      const count=i-start;
+      if(q.metric==='movingAverage'&&count>=window-1){
+        value=closes.slice(i-window+1,i+1).reduce((sum,close)=>sum+close.value/window,0);
+      }
+      if(q.metric==='rsi'&&count>0){
+        const difference=point.value-closes[i-1].value;
+        const gain=Math.max(0,difference),loss=Math.max(0,-difference);
+        if(count<=window){averageGain+=gain/window;averageLoss+=loss/window;}
+        else {averageGain=(averageGain*(window-1)+gain)/window;averageLoss=(averageLoss*(window-1)+loss)/window;}
+        if(count>=window)value=averageLoss===0?(averageGain===0?50:100):100-100/(1+averageGain/averageLoss);
+      }
+      return asPoint(point.date,value,ids,q.metric==='movingAverage'?money:null);
+    });
+    const buckets=grouped(derived.filter(point=>point.date>=result.from&&point.date<=result.to),q.frequency);
+    const sampled=buckets.map(bucket=>bucket.at(-1)!);
+    if(q.metric==='movingAverage'){
+      const selected=new Set(sampled.map(point=>point.date));
+      result.series.push(marketSeries(row.symbol,row.label,money??'precio',closes.filter(point=>selected.has(point.date)).map(point=>asPoint(point.date,point.value,ids,money)),ids,row.notes,money));
+    }
+    result.series.push(marketSeries(row.symbol,q.metric==='rsi'?row.label:row.label+' · SMA '+window,q.metric==='rsi'?'puntos':money??'precio',sampled,ids,row.notes,q.metric==='rsi'?null:money,q.metric==='rsi'?row.id:row.id+'-sma'));
+  }
+  if(q.metric==='returnCorrelation'){
+    const counts:number[]=[];
+    const values=q.assets.map(left=>q.assets.map(right=>{
+      const a=returnsBySymbol.get(left),b=returnsBySymbol.get(right);
+      if(!a||!b)return null;
+      const dates=[...a.keys()].filter(date=>b.has(date)),x=dates.map(date=>a.get(date)!),y=dates.map(date=>b.get(date)!);
+      if(dates.length<10)return null;
+      const varianceX=sampleCovariance(x,x),varianceY=sampleCovariance(y,y),cov=sampleCovariance(x,y);
+      if(!varianceX||!varianceY||cov===null)return null;
+      if(left!==right)counts.push(dates.length);
+      return Math.max(-1,Math.min(1,cov/Math.sqrt(varianceX*varianceY)));
+    }));
+    result.matrix={symbols:q.assets,values:counts.length?values:values.map(row=>row.map(()=>null)),observations:counts.length?Math.min(...counts):0};
+    result.methodology.push('Correlación de Pearson por pares, comparando sólo variaciones con inicio y cierre en las mismas fechas. Se requieren diez retornos coincidentes y varianza positiva.');
+    if(result.matrix.values.some(row=>row.some(value=>value===null)))result.warnings.push('Algunos pares carecen de fechas compatibles o de variación suficiente.');
+  }
+  if(q.metric==='periodReturn')result.methodology.push('Variación de precio entre cierres consecutivos del período elegido, en porcentaje y sin dividendos reinvertidos.');
+  if(q.metric==='movingAverage')result.methodology.push('Media simple de '+window+' cierres observados, con histórico previo al período visible.');
+  if(q.metric==='rsi')result.methodology.push('RSI de Wilder con '+window+' cambios diarios. El suavizado se reinicia si hay un hueco de más de siete días.');
+  if(q.metric==='movingAverage'||q.metric==='rsi')result.title+=' · '+window+' sesiones';
+}
+
+async function macroResult(result:AnalyticsResult,deps:AnalyticsDependencies){
+  const q=result.query,load=deps.macro??analyticsMacroSeries;
+  const values=await Promise.all(q.assets.map(id=>load(id,result.from,result.to).catch(()=>null)));
+  for(const [i,id] of q.assets.entries()){
+    const raw=values[i],info=MACRO_SERIES[id as keyof typeof MACRO_SERIES];
+    if(!raw||raw.symbol!==id||!sourceOk(raw.source)){result.series.push(marketSeries(id,info.label,info.unit,[],[],['Serie publicada sin cobertura en este período.']));continue;}
+    const observed=new Map<string,number>();
+    for(const item of raw.points.slice(0,4000))if(day(item.date)&&item.date>=result.from&&item.date<=result.to&&finite(item.value))observed.set(item.date,item.value);
+    const points=samplePrices([...observed].sort(([a],[b])=>a.localeCompare(b)).map(([date,value])=>({date,value})),q.frequency).map(item=>asPoint(item.date,item.value,[raw.source.id]));
+    result.sources.push(raw.source);
+    result.series.push(marketSeries(id,info.label,info.unit,points,[raw.source.id],[]));
+  }
+  result.title=q.assets.length===1?MACRO_SERIES[q.assets[0] as keyof typeof MACRO_SERIES].label:result.title;
+  result.methodology.push('Observaciones publicadas por FRED, con la unidad de la serie y la fecha real de observación.');
+}
+async function priceResult(result:AnalyticsResult,deps:AnalyticsDependencies,now:number,requireAdjusted=false){
   const q=result.query,load=deps.prices??analyticsPrices;
   const data=await Promise.all(q.assets.map(async s=>{try{return await load(s,result.from,result.to);}catch{return null;}}));
   const prepared=await Promise.all(data.map(async (raw,i)=>{
     const symbol=q.assets[i];if(!raw||raw.symbol!==symbol||!sourceOk(raw.source))return {symbol,points:[],money:null,source:null,notes:['No hay una serie de precios verificable para este activo.']};
     let points=cleanPrices(raw.points,result.from,result.to),money=currency(raw.currency)?raw.currency:null;
     const notes=[...(raw.notes??[])],fxSources:AnalyticsSource[]=[];
-    if(raw.adjustment!=='split-adjusted-price'&&q.operation==='base100'){
-      points=[];notes.push('La fuente no acredita el ajuste exclusivo por splits. No se calcula una base 100 que pueda confundir una operación corporativa con una caída.');
+    if(raw.adjustment!=='split-adjusted-price'&&(q.operation==='base100'||requireAdjusted)){
+      points=[];notes.push('La fuente no acredita el ajuste exclusivo por splits.');
     }
     if(q.currency!=='original'&&money!==q.currency){
       if(!money){points=[];notes.push('La moneda de cotización no está identificada.');}
@@ -157,7 +351,7 @@ const sampleCovariance=(a:number[],b:number[]):number|null=>{
  * pre-window supplies trailing observations and can never introduce lookahead. */
 async function advancedPriceResult(result:AnalyticsResult,deps:AnalyticsDependencies,now:number){
   const q=result.query,rolling=ROLLING_METRICS.has(q.metric),related=RELATION_METRICS.has(q.metric),window=q.window??20;
-  const warmupDays=rolling?Math.min(365,window*3+14):0;
+  const warmupDays=rolling?window*3+14:0;
   const start=new Date(result.from+'T00:00:00Z');start.setUTCDate(start.getUTCDate()-warmupDays);
   const priceQuery:AnalyticsQuery={version:1,assets:q.assets,metric:'price',operation:'base100',period:q.period,frequency:'daily',currency:q.currency,chart:'line',dataKind:'reported'};
   const raw=makeResult(priceQuery,now);raw.from=start.toISOString().slice(0,10);
@@ -351,7 +545,10 @@ export async function executeAnalytics(input:unknown,deps:AnalyticsDependencies=
     result.methodology.push('El catálogo disponible no ofrece una serie independiente de CapEx de IA publicada y comparable entre emisores. La ausencia no significa que la inversión sea cero.');
     result.series=query.assets.map(s=>emptySeries(s,query,'Desglose específico de IA no disponible.'));
     result.alternatives.push({label:'Ver CapEx total por separado',reason:'CapEx total publicado; incluye inversiones ajenas a IA. No sustituye la métrica solicitada.',query:{...query,metric:'capex'}});
-  }else if(ANALYTICS_PRICE_STUDIES.has(query.metric))await advancedPriceResult(result,deps,now);
+  }else if(query.chart==='candles'||query.metric==='volume'||query.metric==='turnover')await barsResult(result,deps);
+  else if(query.metric==='macroSeries')await macroResult(result,deps);
+  else if(ANALYTICS_MARKET_METRICS.has(query.metric))await transformedMarketResult(result,deps,now);
+  else if(ANALYTICS_PRICE_STUDIES.has(query.metric))await advancedPriceResult(result,deps,now);
   else if(query.metric==='price')await priceResult(result,deps,now);
   else if(ANALYTICS_VALUATION_METRICS.has(query.metric))await valuationResult(result,deps,now);
   else if(query.metric==='portfolioExposure')await portfolioResult(result,deps);
