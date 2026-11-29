@@ -52,6 +52,13 @@ test('a mixed known/unknown company name is interpreted without silently droppin
   let calls=0;const out=await interpretAnalytics('Compara Microsoft e Iberdrola','',{now,generate:async()=>{calls++;return {query:{version:1,assets:['MSFT','IBE.MC'],metric:'price',operation:'base100',period:{range:'2y'},frequency:'daily',currency:'original',chart:'line',dataKind:'reported'},defaults:[],notices:[]};}});
   assert.equal(calls,1);assert.deepEqual(out.query.assets,['MSFT','IBE.MC']);
 });
+test('server supplies version and provenance for a structured draft from the interpreter',async()=>{
+ const draft={assets:['IBE.MC','ENEL.MI'],metric:'price',operation:'base100',period:{range:'6m'},frequency:'daily',currency:'EUR',chart:'area'};
+ const output=await interpretAnalytics('Dibuja la evolución en área del precio de Iberdrola y Enel en euros durante seis meses.','fake-not-used',{now,generate:async()=>({query:draft})});
+ assert.equal(output.status,'ready');
+ assert.deepEqual(output.query,{version:1,...draft,dataKind:'reported'});
+ assert.equal((await interpretAnalytics('Series desconocidas de Iberdrola','fake-not-used',{now,generate:async()=>({query:null})})).status,'unsupported');
+});
 test('unsupported or failed model output leaves controls usable and never generates a substitute metric',async()=>{
   const unsupported=await interpretAnalytics('Research especial de Iberdrola','',{now,generate:async()=>({unsupported:true,reason:'No data'})});assert.equal(unsupported.query,null);assert.equal(unsupported.status,'unsupported');assert.ok(unsupported.alternatives?.length);
   const failure=await interpretAnalytics('Research especial de Iberdrola','',{now,generate:async()=>{throw new Error('provider secret');}});assert.equal(failure.query,null);assert.equal(failure.status,'unavailable');assert.ok(!JSON.stringify(failure).includes('secret'));assert.ok(failure.alternatives?.length);

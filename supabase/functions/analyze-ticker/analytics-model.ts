@@ -1,28 +1,44 @@
 import {cached} from './panels.ts';
 import {PRIMARY_REPORT_MODEL} from './report-models.ts';
+import {ANALYTICS_CATALOG} from './analytics-engine.ts';
+import {CHART_LABELS} from './analytics-market-catalog.ts';
 
 export const ANALYTICS_MODELS=['gemini-4-carbon','gemini-4-hydrogen',PRIMARY_REPORT_MODEL] as const;
 const string={type:'string'};
-const strings={type:'array',items:string,maxItems:8};
-// Server validation still owns the exact enums and cross-field rules. A compact
-// schema keeps model-side decoding small even when the data catalog grows.
+const strings={type:'array',items:string};
+const choices=(values:string[])=>({type:'string',enum:values});
+const metrics=Object.keys(ANALYTICS_CATALOG);
+const querySchema={
+  type:'object',
+  additionalProperties:false,
+  properties:{
+    assets:strings,metric:choices(metrics),operation:choices(['level','base100','growth_yoy','growth_qoq','ratio']),
+    denominator:string,
+    period:{type:'object',additionalProperties:false,properties:{
+      range:choices(['1m','3m','6m','ytd','1y','2y','5y','custom']),from:string,to:string,
+    },required:['range']},
+    frequency:choices(['daily','weekly','monthly','quarterly','annual']),
+    currency:choices(['original','USD','EUR','GBP']),
+    chart:choices(Object.keys(CHART_LABELS)),
+    window:{type:'integer'},benchmark:string,
+  },
+  required:['assets','metric','operation','period','frequency','currency','chart'],
+};
 const schema={
   type:'object',
+  additionalProperties:false,
   properties:{
-    query:{type:'object',properties:{
-      version:{type:'integer'},assets:strings,metric:string,operation:string,
-      denominator:string,period:{type:'object',properties:{range:string,from:string,to:string},required:['range']},
-      frequency:string,currency:string,chart:string,dataKind:string,window:{type:'integer'},benchmark:string,
-    },required:['version','assets','metric','operation','period','frequency','currency','chart','dataKind']},
-    defaults:strings,notices:strings,unsupported:{type:'boolean'},
+    query:{anyOf:[querySchema,{type:'null'}]},
+    defaults:strings,notices:strings,
   },
+  required:['query'],
 };
 
 let fastestAvailable:{key:string;index:number;until:number}|null=null;
 
 export async function analyticsModel(prompt:string,key:string,fetcher:typeof fetch=fetch):Promise<{value:unknown;model:string}|null>{
   const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prompt))),byte=>byte.toString(16).padStart(2,'0')).join('');
-  return cached('analytics-carbon-v1:'+fingerprint,15*60000,async()=>{
+  return cached('analytics-carbon-v2:'+fingerprint,15*60000,async()=>{
     const deadline=Date.now()+30000;
     const first=fastestAvailable?.key===key&&Date.now()<fastestAvailable.until?fastestAvailable.index:0;
     for(let index=first;index<ANALYTICS_MODELS.length;index++){
