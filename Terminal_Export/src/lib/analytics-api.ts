@@ -6,14 +6,14 @@ export type SavedAnalyticsQuery={id:string;name:string;query:AnalyticsQuery;revi
 export type AnalyticsIdeasContext={symbol?:string;kind?:string;sector?:string};
 /** Account-scoped, in-memory navigation. A selection executes a definition, never model code. */
 export type AnalyticsInitialRequest={id:string;accountId:string;title?:string}&({query:AnalyticsQuery;prompt?:never}|{prompt:string;query?:never});
-async function analyticsApi<T>(accountAction:string,body:Record<string,unknown>={},signal?:AbortSignal):Promise<T>{
- const deadline=AbortSignal.timeout(['analyticsInterpret','analyticsRun'].includes(accountAction)?75000:20000);
+export async function analyticsApi<T>(accountAction:string,body:Record<string,unknown>={},signal?:AbortSignal):Promise<T>{
+ const deadline=AbortSignal.timeout(['analyticsInterpret','analyticsRun','labCompare'].includes(accountAction)?75000:20000);
  const response=await authenticatedFetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-ticker`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountAction,...body}),signal:signal?AbortSignal.any([signal,deadline]):deadline});
  const data=await response.json();
  if(!response.ok)throw new Error(data.error||'No se ha podido completar el análisis.');
  return data as T;
 }
-export const analyticsInterpret=(prompt:string,signal?:AbortSignal)=>analyticsApi<AnalyticsInterpretation>('analyticsInterpret',{prompt},signal);
+export const analyticsInterpret=(prompt:string,signal?:AbortSignal,workspace?:'lab')=>analyticsApi<AnalyticsInterpretation>('analyticsInterpret',{prompt,...(workspace?{workspace}:{})},signal);
 export const analyticsIdeas=(context:AnalyticsIdeasContext={},signal?:AbortSignal)=>analyticsApi<{ideas:AnalyticsSuggestion[];catalogVersion?:number}>('analyticsIdeas',{context},signal);
 export const analyticsRun=(query:AnalyticsQuery,signal?:AbortSignal)=>analyticsApi<AnalyticsResult>('analyticsRun',{query},signal);
 export const analyticsList=(signal?:AbortSignal)=>analyticsApi<{items:SavedAnalyticsQuery[]}>('analyticsList',{},signal);

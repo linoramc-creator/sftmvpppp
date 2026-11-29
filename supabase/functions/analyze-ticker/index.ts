@@ -4119,4 +4119,4 @@ Deno.serve((req) => secureRequest(req, async (body,user) => {
     console.error("analyze fatal error:", msg, stack);
     return jsonError("No se ha podido completar el análisis. Inténtalo más tarde.", 500);
   }
-},{fundamentals:(symbol,from,to)=>analyticsFundamentals(symbol,from,to,{timeseries:yfFundamentalsTimeseries}),valuation:symbol=>analyticsValuation(symbol,{summary:value=>eYahooQuoteSummaryFallback(value,'quoteType,financialData,summaryDetail,defaultKeyStatistics,price')})}));
+},{summary:eYahooQuoteSummaryFallback,fundamentals:(symbol,from,to)=>analyticsFundamentals(symbol,from,to,{timeseries:yfFundamentalsTimeseries}),valuation:symbol=>analyticsValuation(symbol,{summary:value=>eYahooQuoteSummaryFallback(value,'quoteType,financialData,summaryDetail,defaultKeyStatistics,price')})}));

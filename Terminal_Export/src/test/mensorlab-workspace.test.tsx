@@ -27,7 +27,7 @@ it('opens a private custom quick-card query in the existing graphs workflow only
  expect(mocks.interpret).not.toHaveBeenCalled();
  view.rerender(<KeepPanel active><MensorLabWorkspace accountId="owner" initialRequest={request} onRequestConsumed={consumed}/></KeepPanel>);
  await screen.findByRole('heading',{name:'Microsoft frente al S&P 500 · QA'});
- expect(mocks.interpret).toHaveBeenCalledExactlyOnceWith(request.prompt,expect.any(AbortSignal));
+ expect(mocks.interpret).toHaveBeenCalledExactlyOnceWith(request.prompt,expect.any(AbortSignal),'lab');
  expect(mocks.analyticsRun).toHaveBeenCalledExactlyOnceWith(analyticsQuery,expect.any(AbortSignal));
  expect(consumed).toHaveBeenCalledExactlyOnceWith('quick-prompt');
  expect(screen.getByRole('button',{name:'Crear gráficos'})).toHaveAttribute('aria-pressed','true');

@@ -23,9 +23,10 @@ const id=(value:unknown)=>typeof value==='string'&&UUID.test(value)?value:invali
 export function analyticsRequestClass(body:Body):'account'|'expensive'|'data'|null{
  if(typeof body.accountAction!=='string'||!body.accountAction.startsWith('analytics'))return null;
  if(!ACTIONS.includes(body.accountAction as typeof ACTIONS[number]))invalid();
- const fields:Record<string,string[]>={analyticsInterpret:['prompt'],analyticsRun:['query'],analyticsIdeas:['context'],analyticsList:[],analyticsSave:['id','revision','name','query','requestId'],analyticsDelete:['id','revision']};
+ const fields:Record<string,string[]>={analyticsInterpret:['prompt','workspace'],analyticsRun:['query'],analyticsIdeas:['context'],analyticsList:[],analyticsSave:['id','revision','name','query','requestId'],analyticsDelete:['id','revision']};
  if(Object.keys(body).some(key=>key!=='accountAction'&&!fields[body.accountAction as string].includes(key)))invalid();
  if(body.accountAction==='analyticsInterpret'){
+  if(body.workspace!==undefined&&body.workspace!=='lab')invalid();
   if(typeof body.prompt!=='string'||body.prompt.trim().length<4||body.prompt.length>1600||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}<>]/u.test(body.prompt))invalid('Escribe una petición de entre 4 y 1.600 caracteres.');
   return 'expensive';
  }
@@ -65,7 +66,10 @@ export async function handleAnalyticsAction(body:Body,user:User,deps:AnalyticsSe
   if(body.accountAction==='analyticsList')return Response.json({items:await store('list')});
   if(body.accountAction==='analyticsDelete'){await store('delete',{id:body.id,revision:body.revision});return Response.json({ok:true});}
   if(body.accountAction==='analyticsSave')return Response.json(await store('save',{name:(body.name as string).trim(),query:validateAnalyticsQuery(body.query),...(body.id?{id:body.id,revision:body.revision}:{}),...(body.requestId?{requestId:body.requestId}:{})}));
-  if(body.accountAction==='analyticsInterpret')return Response.json(await (deps.interpret??interpretAnalytics)((body.prompt as string).trim(),deps.env('GEMINI_API_KEY')||deps.env('Gemini')||deps.env('GOOGLE_API_KEY')));
+  if(body.accountAction==='analyticsInterpret'){
+   const prompt=(body.prompt as string).trim(),key=deps.env('GEMINI_API_KEY')||deps.env('Gemini')||deps.env('GOOGLE_API_KEY');
+   return Response.json(await (deps.interpret?deps.interpret(prompt,key):interpretAnalytics(prompt,key,{workspace:body.workspace==='lab'?'lab':undefined})));
+  }
   const query=validateAnalyticsQuery(body.query),result=await (deps.execute??executeAnalytics)(query,{...deps.data,now:(deps.now??Date.now)(),portfolio:pid=>analyticsPortfolio(user.id,user.email,pid,deps)});
   const known=new Set(result.alternatives.map(item=>JSON.stringify(item.query)));
   for(const idea of analyticsResultAlternatives(result))if(!known.has(JSON.stringify(idea.query))){known.add(JSON.stringify(idea.query));result.alternatives.push(idea);}

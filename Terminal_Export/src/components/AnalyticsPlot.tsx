@@ -34,7 +34,8 @@ export function AnalyticsMatrixTable({matrix}:{matrix:NonNullable<AnalyticsResul
   </table>
  </div>;
 }
-function histogram(result:AnalyticsResult){
+export type AnalyticsPlotData=Pick<AnalyticsResult,'series'|'table'|'candles'|'matrix'>&{query:Pick<AnalyticsQuery,'metric'|'frequency'>};
+function histogram(result:AnalyticsPlotData){
  const values=result.series.flatMap(item=>item.points.map(point=>point.value).filter(printable));
  if(!values.length)return [];
  const min=Math.min(...values),max=Math.max(...values),start=min===max?min-.5:min;
@@ -57,7 +58,7 @@ function candleShape(value:unknown){
  const at=(price:number)=>span>0?y+height*(high-price)/span:y;
  return <g><line x1={center} x2={center} y1={y} y2={y+height} stroke={color}/><rect x={center-bodyWidth/2} y={at(Math.max(open,close))} width={bodyWidth} height={Math.max(1,Math.abs(at(open)-at(close)))} fill={color} rx={1}/></g>;
 }
-export default function AnalyticsPlot({result,chart,colors,height}:{result:AnalyticsResult;chart:AnalyticsQuery['chart'];colors:string[];height:number}){
+export default function AnalyticsPlot({result,chart,colors,height}:{result:AnalyticsPlotData;chart:AnalyticsQuery['chart'];colors:string[];height:number}){
  const id=useId().replace(/[^A-Za-z0-9_-]/g,'');
  const rows=useMemo(()=>result.table.map(row=>({date:row.date,...row.values})),[result.table]);
  const bins=useMemo(()=>chart==='histogram'?histogram(result):[],[chart,result]);
@@ -89,7 +90,8 @@ export default function AnalyticsPlot({result,chart,colors,height}:{result:Analy
  const timestamp=(value:string)=>Date.parse(value+'T12:00:00Z');
  const dateFromValue=(value:number)=>labelDate(new Date(value).toISOString().slice(0,10));
  const data=histogramMode?bins:fiscal?rows.map(row=>({...row,timestamp:timestamp(row.date)})):rows;
- const axisDomain:[number|'auto',number|'auto']=bars?[0,'auto']:['auto','auto'];
+ const hasNegativeBars=bars&&!histogramMode&&series.some(item=>item.points.some(point=>printable(point.value)&&point.value<0));
+ const axisDomain:[number|'auto',number|'auto']=bars&&!hasNegativeBars?[0,'auto']:['auto','auto'];
  if(!histogramMode&&units.length>2)return <p className="py-12 text-center text-xs text-slate-400">Hay más de dos unidades. Selecciona una moneda común o divide los activos en gráficos separados. Los datos siguen disponibles en la tabla.</p>;
  return <ResponsiveContainer width="100%" height={height} minWidth={1}>
   <ComposedChart data={data} margin={{top:14,left:2,right:18,bottom:4}} barGap={2}>

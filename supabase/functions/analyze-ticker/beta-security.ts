@@ -9,9 +9,11 @@ import {handleMonitoringAction,validateMonitoringRequest,MonitoringError} from '
 import {handleAnalyticsAction,analyticsRequestClass,AnalyticsError} from './analytics-service.ts';
 import type {AnalyticsDependencies} from './analytics-types.ts';
 import {handleMensorLabAction,mensorLabRequestClass,MensorLabError} from './mensorlab-service.ts';
+import {handleLabComparison,labComparisonClass,LabComparisonError,type LabComparisonDeps} from './lab-comparison-service.ts';
 import {AccessCodeError,requireCodeSession} from './access-code-session.ts';
 type Body = Record<string, any>;
 type User = { id: string; email: string; email_confirmed_at?: string; user_metadata?: Record<string, unknown> };
+type AccountMarketData=Pick<AnalyticsDependencies,'fundamentals'|'valuation'>&{summary?:LabComparisonDeps['summary']};
 const SITE = 'https://sftmvpppp.vercel.app';
 const ORIGINS = new Set([SITE, 'http://127.0.0.1:4173', 'http://localhost:5173']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,6 +24,7 @@ async function service(path: string, init: RequestInit = {}) {
   const response = await fetch(`${env('SUPABASE_URL')}/rest/v1/${path}`, { ...init, headers: { apikey: env('SUPABASE_SERVICE_ROLE_KEY'), Authorization: `Bearer ${env('SUPABASE_SERVICE_ROLE_KEY')}`, 'Content-Type':'application/json', ...init.headers }, signal: AbortSignal.timeout(10000) });
   if (!response.ok) {
     const message = (await response.text()).slice(0,2000);
+    if(/LAB_COMPARE_[A-Z_]+/.test(message))throw new Error(message.match(/LAB_COMPARE_[A-Z_]+/)![0]);
     if(message.includes('BETA_LAB_'))throw new Error(message.match(/BETA_LAB_[A-Z_]+/)?.[0]??'BETA_LAB_INVALID');
     if(message.includes('BETA_ANALYTICS_NOT_FOUND'))throw new AnalyticsError('Consulta no encontrada.',404);
     if(message.includes('BETA_ANALYTICS_CONFLICT'))throw new AnalyticsError('La consulta ha cambiado. Actualízala antes de guardar.',409);
@@ -75,6 +78,7 @@ export function classify(body: Body): {request_class:string;report_kind?:string;
   if(body.ticker!==undefined&&!symbol(body.ticker))throw new BetaError(400,'Ticker inválido.');
   if(body.subject!==undefined&&!['bonds','bondsCredit','feed','feedMarkets','feedNews','stockResearchRadar'].includes(body.panel)&&(typeof body.subject!=='string'||body.subject.trim().length<1||body.subject.length>(body.accountAction==='researchSave'?120:80)))throw new BetaError(400,'Activo inválido.');
   if(body.accountAction){
+    const comparison=labComparisonClass(body);if(comparison)return {request_class:comparison};
     const lab=mensorLabRequestClass(body);if(lab)return {request_class:lab};
     const analytics=analyticsRequestClass(body);if(analytics)return {request_class:analytics};
     if(validateMonitoringRequest(body))return {request_class:'account'};
@@ -150,7 +154,8 @@ async function userFrom(req: Request): Promise<User> {
   return user;
 }
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
-async function account(body: Body,user: User,analyticsData?:Pick<AnalyticsDependencies,'fundamentals'|'valuation'>): Promise<Response> {
+async function account(body: Body,user: User,analyticsData?:AccountMarketData): Promise<Response> {
+  const comparison=await handleLabComparison(body,user.id,{rpc,env,summary:analyticsData?.summary});if(comparison)return comparison;
   const lab=await handleMensorLabAction(body,user,{rpc,data:analyticsData});if(lab)return lab;
   const analytics=await handleAnalyticsAction(body,user,{rpc,env,data:analyticsData});if(analytics)return analytics;
   const monitoring=await handleMonitoringAction(body,user.id,{store:(operation,uid,payload={})=>rpc('beta_monitor_store',{operation,uid,payload}),following:(operation,uid,payload={})=>rpc('beta_following_store',{operation,uid,payload})});if(monitoring)return monitoring;
@@ -260,7 +265,7 @@ function tracked(response: Response,id: string): Response {
     async cancel(reason){cancelled=true;const finished=settle('cancelled');try{await reader.cancel(reason);}finally{await finished;}}
   });return new Response(body,{status:response.status,headers:response.headers});
 }
-export async function secureRequest(req: Request,dispatch: (body:Body,user:User)=>Promise<Response>,analyticsData?:Pick<AnalyticsDependencies,'fundamentals'|'valuation'>): Promise<Response> {
+export async function secureRequest(req: Request,dispatch: (body:Body,user:User)=>Promise<Response>,analyticsData?:AccountMarketData): Promise<Response> {
   const origin=req.headers.get('origin');
   const headers={'Access-Control-Allow-Origin':origin&&ORIGINS.has(origin)?origin:SITE,'Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
   const wrap=(r:Response)=>{const h=new Headers(r.headers);for(const[k,v]of Object.entries(headers))h.set(k,v);return new Response(r.body,{status:r.status,headers:h});};
@@ -283,5 +288,5 @@ export async function secureRequest(req: Request,dispatch: (body:Body,user:User)
     }
     const response=body.accountAction?await account(body,user,analyticsData):await dispatch(body,user);
     return wrap(eventId?tracked(response,eventId):response);
-  }catch(error){if(eventId)await finish(eventId,'failed');const known=error instanceof BetaError||error instanceof AccessCodeError||error instanceof ResearchError||error instanceof PortfolioRequestError||error instanceof MonitoringError||error instanceof AnalyticsError||error instanceof MensorLabError;return wrap(json({error:known?error.message:'No se ha podido completar la solicitud.'},known?error.status:503));}
+  }catch(error){if(eventId)await finish(eventId,'failed');const known=error instanceof BetaError||error instanceof AccessCodeError||error instanceof ResearchError||error instanceof PortfolioRequestError||error instanceof MonitoringError||error instanceof AnalyticsError||error instanceof MensorLabError||error instanceof LabComparisonError;return wrap(json({error:known?error.message:'No se ha podido completar la solicitud.'},known?error.status:503));}
 }

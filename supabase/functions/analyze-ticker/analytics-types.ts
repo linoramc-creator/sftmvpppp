@@ -1,3 +1,5 @@
+import type {LabComparisonDefinition} from './lab-comparison-types.ts';
+
 /** Versioned, serializable Analytics contract. No expressions, SQL or code. */
 export type AnalyticsMetric = 'price'|'realizedVolatility'|'drawdown'|'rollingCorrelation'|'rollingBeta'|'relativeStrength'|'revenue'|'netIncome'|'grossProfit'|'operatingIncome'|'researchDevelopment'|'operatingCashFlow'|'freeCashFlow'|'capex'|'capexAI'|'cash'|'totalDebt'|'netDebt'|'equity'|'totalAssets'|'currentAssets'|'currentLiabilities'|'forwardPeCurrent'|'trailingPeCurrent'|'priceToBookCurrent'|'enterpriseToEbitdaCurrent'|'portfolioExposure'|'volume'|'turnover'|'periodReturn'|'movingAverage'|'rsi'|'returnCorrelation'|'macroSeries';
 export type AnalyticsOperation = 'level'|'base100'|'growth_yoy'|'growth_qoq'|'ratio';
@@ -54,7 +56,7 @@ export type AnalyticsSuggestion = {
 /** A recognized but unavailable request has no executable original query.
  * Alternatives always require a separate user selection. Optional new fields
  * keep previously stored interpretations and older clients readable. */
-export type AnalyticsInterpretation = { query:AnalyticsQuery|null; defaults:string[]; notices:string[]; interpretedBy:'rules'|'model'; model:string|null; status?:'ready'|'unsupported'|'unavailable'; request?:string; alternatives?:AnalyticsSuggestion[] };
+export type AnalyticsInterpretation = { query:AnalyticsQuery|null; comparison?:LabComparisonDefinition; defaults:string[]; notices:string[]; interpretedBy:'rules'|'model'; model:string|null; status?:'ready'|'unsupported'|'unavailable'; request?:string; alternatives?:AnalyticsSuggestion[] };
 export type AnalyticsPricePoint = {date:string;value:number; candle?:AnalyticsCandle; volume?:number|null; vwap?:number|null};
 export type AnalyticsPriceInput = {symbol:string;currency:string|null;points:AnalyticsPricePoint[];source:AnalyticsSource;adjustment:'split-adjusted-price'|'unadjusted-price';volumeUnit?:'shares'|'contracts';notes?:string[]};
 export type AnalyticsMacroInput = {symbol:string;points:{date:string;value:number}[];source:AnalyticsSource};

@@ -1,5 +1,7 @@
+import LabComparisonWorkspace,{type ComparisonSelection} from './LabComparisonWorkspace';
+import type {LabComparisonDefinition} from '@/lib/lab-comparison-api';
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
-import {ArrowUpRight,BarChart3,BookOpen,LayoutGrid,Loader2,RefreshCw,Trash2} from 'lucide-react';
+import {ArrowUpRight,BarChart3,BookOpen,Columns3,LayoutGrid,Loader2,RefreshCw,Trash2} from 'lucide-react';
 import AnalyticsWorkspace,{AnalyticsResultView} from './AnalyticsWorkspace';
 import KeepPanel,{usePanelActive} from './KeepPanel';
 import type {AnalyticsInitialRequest,AnalyticsQuery} from '@/lib/analytics-api';
@@ -34,7 +36,7 @@ function StudyResult({result,onAlternative,busy=false}:{result:LabStudyResult;on
 
 type ChartSelection={query:AnalyticsQuery;title:string};
 type Props={accountId:string;initialRequest?:AnalyticsInitialRequest|null;onRequestConsumed?:(id:string)=>void};
-type LabTab='builder'|'explore'|'archive';
+type LabTab='builder'|'compare'|'explore'|'archive';
 
 const seed=(assets:string[],changes:Partial<AnalyticsQuery>={}):AnalyticsQuery=>({
  version:1,assets,metric:'price',operation:'level',period:{range:'6m'},frequency:'daily',currency:'original',chart:'line',dataKind:'reported',...changes,
@@ -89,7 +91,7 @@ function Archive({onChart}:{onChart:(selection:ChartSelection)=>void}){
   finally{if(current.current===controller){current.current=null;if(!controller.signal.aborted)setPhase('');}}
  },[]);
  const load=useCallback(()=>{
-  void operate('Cargando proyectos anteriores…',async signal=>{const response=await labList(signal);if(!signal.aborted)setItems(response.items);});
+  void operate('Cargando proyectos anteriores…',async signal=>{const response=await labList(signal);if(!signal.aborted)setItems(response.items.filter(item=>item.study_count>0));});
  },[operate]);
  useEffect(()=>{if(active&&items===null&&!current.current&&!error)load();},[active,items,error,load]);
  function accept(next:LabProject,chosen?:string){
@@ -137,22 +139,27 @@ function Archive({onChart}:{onChart:(selection:ChartSelection)=>void}){
 
 function LabSession({accountId,initialRequest,onRequestConsumed}:Props){
  const [tab,setTab]=useState<LabTab>('builder'),[local,setLocal]=useState<AnalyticsInitialRequest|null>(null);
+ const [comparison,setComparison]=useState<ComparisonSelection|null>(null);
  const active=usePanelActive(),current=active&&initialRequest?.accountId===accountId?initialRequest:null;
  useEffect(()=>{if(current)setTab('builder');},[current]);
  function choose(selection:ChartSelection){
   setLocal({id:crypto.randomUUID(),accountId,...selection});setTab('builder');
  }
+ function openComparison(definition:LabComparisonDefinition){
+  setComparison({id:crypto.randomUUID(),definition});setTab('compare');
+ }
  function consume(id:string){
   setLocal(value=>value?.id===id?null:value);
   if(id===current?.id)onRequestConsumed?.(id);
  }
- const tabs=[['builder','Crear gráficos',BarChart3],['explore','Explorador',LayoutGrid],['archive','Proyectos anteriores',BookOpen]] as const;
- return <section data-terminal-palette="neutral" className="mx-auto max-w-[1550px] px-4 py-5 pb-16 font-body text-slate-300 sm:px-6 [&_h2]:font-body">
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-   <h1 className="font-body text-lg font-medium tracking-tight text-white">MensorLab</h1>
-   <nav aria-label="Secciones de MensorLab" className="flex flex-wrap gap-1.5">{tabs.map(([id,label,Icon])=><button type="button" key={id} aria-pressed={tab===id} onClick={()=>setTab(id)} className={button+(tab===id?' border-slate-500 bg-slate-800/35 text-white':' border-transparent')}><Icon size={13}/>{label}</button>)}</nav>
+ const tabs=[['builder','Crear gráficos',BarChart3],['compare','Valoración y resultados',Columns3],['explore','Explorador',LayoutGrid],['archive','Proyectos anteriores',BookOpen]] as const;
+ return <section data-terminal-palette="neutral" className="mx-auto max-w-[1460px] px-4 py-5 pb-16 font-body text-slate-300 sm:px-7 sm:py-7 [&_h2]:font-body">
+  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+   <h1 className="font-body text-2xl font-semibold tracking-tight text-white">MensorLab</h1>
+   <nav aria-label="Secciones de MensorLab" className="flex flex-wrap gap-1.5">{tabs.map(([id,label,Icon])=><button type="button" key={id} aria-pressed={tab===id} onClick={()=>setTab(id)} className={button+(tab===id?' !border-white/20 bg-white/10 text-white':' !border-transparent')}><Icon size={13}/>{label}</button>)}</nav>
   </div>
-  <KeepPanel active={tab==='builder'}><AnalyticsWorkspace embedded accountId={accountId} initialRequest={current??local} onRequestConsumed={consume} allowPortfolio={false}/></KeepPanel>
+  <KeepPanel active={tab==='builder'}><AnalyticsWorkspace embedded accountId={accountId} initialRequest={current??local} onRequestConsumed={consume} allowPortfolio={false} onComparison={openComparison}/></KeepPanel>
+  <KeepPanel active={tab==='compare'}><LabComparisonWorkspace selection={comparison}/></KeepPanel>
   <KeepPanel active={tab==='explore'}><Explorer onSelect={choose}/></KeepPanel>
   <KeepPanel active={tab==='archive'}><Archive onChart={choose}/></KeepPanel>
  </section>;

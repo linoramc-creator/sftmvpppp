@@ -87,3 +87,42 @@ test('MensorLab PostgreSQL isolates projects, freezes server results and enforce
   assert.deepEqual((await db.query('select * from public.beta_paper_portfolios')).rows,before);
  });
 });
+
+test('MensorLab comparisons enforce ownership and licensed history ingestion is dated and idempotent',{skip:pg?false:'PGlite unavailable'},async t=>{
+ const db=new pg.PGlite();t.after(()=>db.close());
+ await db.exec("create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,last_sign_in_at timestamptz);create function auth.uid() returns uuid language sql as $$select null::uuid$$;create function auth.role() returns text language sql as $$select current_setting('request.jwt.claim.role',true)$$;");
+ for(const migration of ['202609160001_secure_beta.sql','202609160002_private_policy_helper.sql','202611160001_mensorlab.sql','202611290002_mensorlab_comparison.sql'])await db.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
+ await db.query('insert into auth.users values($1,$2,now(),now()),($3,$4,now(),now())',[owner,'comparison-owner@example.test',other,'comparison-other@example.test']);
+ const call=async(operation:string,uid:string,payload:Record<string,unknown>={})=>(await db.query('select public.beta_lab_comparison_store($1,$2::uuid,$3::jsonb) result',[operation,uid,JSON.stringify(payload)])).rows[0].result as any;
+ const archive=async(operation:string,payload:Record<string,unknown>)=>(await db.query('select public.beta_lab_consensus_history($1,$2::jsonb) result',[operation,JSON.stringify(payload)])).rows[0].result as any;
+ const compare={version:1,assets:['MSFT','GOOGL'],panels:['valuation','risk'],range:'1y',reference:'SPY'};
+ const save={name:'Saved research',definition:compare,requestId:randomUUID()};
+ await db.exec('set role authenticated');
+ try{
+  await assert.rejects(call('list',owner),/permission denied/);
+  await assert.rejects(archive('read',{}),/permission denied/);
+  await assert.rejects(db.query('select * from public.beta_lab_consensus_points'),/permission denied/);
+ }finally{await db.exec('reset role');}
+ await db.exec('set role service_role');
+ const row=await call('save',owner,save);assert.equal(row.revision,1);assert.deepEqual(row.definition,compare);
+ assert.equal((await call('save',owner,save)).id,row.id);
+ assert.deepEqual(await call('list',other),[]);
+ await assert.rejects(call('delete',other,{id:row.id,revision:1}),/LAB_COMPARE_NOT_FOUND/);
+ const archived=(await db.query("select public.beta_mensorlab_store('list',$1::uuid,'{}') result",[owner])).rows[0].result;
+ assert.deepEqual(archived,[]);
+ await assert.rejects(db.query("select public.beta_mensorlab_store('delete',$1::uuid,$2::jsonb)",[owner,JSON.stringify({id:row.id,revision:1,requestId:randomUUID()})]),/BETA_LAB_NOT_FOUND/);
+ await assert.rejects(db.query("select public.beta_mensorlab_project_store('list',$1::uuid,'{}')",[owner]),/permission denied/);
+ const updated=await call('save',owner,{id:row.id,revision:1,definition:compare,name:'Nueva comparativa'});assert.equal(updated.revision,2);
+ await assert.rejects(call('delete',owner,{id:row.id,revision:1}),/LAB_COMPARE_CONFLICT/);
+ const observations=[{provider:'licensed',symbol:'MSFT',session:'2025-10-20',closeAt:'2025-10-20T20:00:00Z',availableAt:'2025-10-20T19:00:00Z',close:200,eps:10,currency:'USD',shareBasis:'same',basis:'adjusted',exportAllowed:false}];
+ const ingest={provider:'licensed',horizon:'NTM',readStartedAt:new Date().toISOString(),observations};
+ assert.deepEqual(await archive('ingest',ingest),{inserted:1});
+ assert.deepEqual(await archive('ingest',ingest),{inserted:0});
+ const rows=await archive('read',{provider:'licensed',symbols:['MSFT'],from:'2025-10-01',to:'2025-10-31'});
+ assert.equal(rows.length,1);assert.equal(rows[0].eps,10);assert.equal(rows[0].exportAllowed,false);
+ await assert.rejects(archive('ingest',{...ingest,observations:[{...observations[0],session:'2025-10-21',closeAt:'2025-10-21T20:00:00Z',availableAt:'2025-10-22T12:00:00Z'}]}),/check constraint/);
+ await call('delete',owner,{id:row.id,revision:2});assert.deepEqual(await call('list',owner),[]);
+ await db.exec('reset role');
+ await db.query('update public.beta_profiles set revoked=true where id=$1',[owner]);
+ await assert.rejects(call('list',owner),/LAB_COMPARE_FORBIDDEN/);
+});
