@@ -24,7 +24,7 @@ export type SectorRating=keyof typeof SECTOR_RATINGS;
 export type SectorViews={source:TrendSource;values:Partial<Record<SectorProxy,SectorRating>>};
 export type SectorMapping={symbol:SectorProxy;name:string};
 export type SectorPriceTrack={asOf:string;return20:number|null;return63:number|null;relative20:number|null;relative63:number|null;volatility20:number|null;turnover20:number|null;drawdown63:number|null;observations:number;points:{date:string;value:number}[]};
-export type InstitutionalExposure={symbol:SectorProxy;shares:number|null;previousShares:number|null;reportedValue:number|null};
+export type InstitutionalExposure={sector:SectorProxy;symbol:string;shares:number|null;previousShares:number|null;reportedValue:number|null};
 export type InstitutionalFiling={manager:string;asOf:string;previousPeriod:string|null;filedAt:string;filingUrl:string;previousUrl:string|null;exposures:InstitutionalExposure[]};
 export type SectorTrendRow=SectorMapping&{flow:SectorFlow|null;prices:SectorPriceTrack|null;rating:SectorRating|null};
 export type SectorTrends={
@@ -35,4 +35,5 @@ export type SectorTrends={
  market:{asOf:string;name:string;url:string;benchmark:'SPY'}|null;
  holdings:InstitutionalFiling[];
  managersChecked:number;
+ holdingsSampleAsOf?:string;
 };

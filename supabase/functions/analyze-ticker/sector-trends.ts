@@ -1,3 +1,4 @@
+import {SECTOR_SAMPLE_DATE} from './sector-stock-sample.ts';
 import {cached} from './panels.ts';
 import {stdev} from './market-analytics.ts';
 import {relativeHistory,type History} from './relative-comparison.ts';
@@ -107,7 +108,7 @@ async function marketSeries(read:typeof relativeHistory):Promise<Map<string,Hist
 }
 export async function sectorTrends(deps:SectorDeps):Promise<SectorTrends>{
  const now=deps.now??Date.now();
- return cached('sector-trends-dashboard-v1',15*60000,async()=>{
+ return cached('sector-trends-dashboard-v2',15*60000,async()=>{
   const [flows,views,market,holdings]=await Promise.all([
    loadSectorFlows(deps,now),loadSectorViews(now),marketSeries(deps.history??relativeHistory),sectorInstitutionalFilings(deps.key,now),
   ]);
@@ -116,6 +117,6 @@ export async function sectorTrends(deps:SectorDeps):Promise<SectorTrends>{
   const recent=rows.flatMap(row=>row.prices?[row.prices.asOf]:[]).sort().at(-1);
   return {fetchedAt:new Date(now).toISOString(),rows,flows:flows?{source:flows.source,title:flows.title}:null,views:views?.source??null,
    market:recent?{asOf:recent,name:'Cierres ajustados · Yahoo Finance',url:'https://finance.yahoo.com/quote/SPY/history/',benchmark:'SPY'}:null,
-   holdings,managersChecked:TRACKED_MANAGERS.length};
+   holdings,managersChecked:TRACKED_MANAGERS.length,holdingsSampleAsOf:SECTOR_SAMPLE_DATE};
  });
 }

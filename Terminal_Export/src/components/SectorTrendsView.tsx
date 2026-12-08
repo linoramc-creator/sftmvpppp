@@ -10,7 +10,6 @@ const action='inline-flex min-h-9 items-center justify-center gap-2 rounded-lg b
 const quiet='text-xs leading-relaxed text-slate-400';
 const numeric=new Intl.NumberFormat('es-ES',{maximumFractionDigits:2});
 const signed=new Intl.NumberFormat('es-ES',{maximumFractionDigits:2,signDisplay:'exceptZero'});
-const compact=new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1});
 const integer=new Intl.NumberFormat('es-ES',{maximumFractionDigits:0});
 const dateFmt=new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const shortDate=new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',timeZone:'UTC'});
@@ -54,7 +53,7 @@ function SectorFlowChart({rows,period,onChange}:{rows:SectorTrendRow[];period:'f
   {chart.length?<div role="img" aria-label="Barras de entradas y salidas netas por sector, en millones de dólares">
    <ResponsiveContainer width="100%" height={326} minWidth={1}>
     <BarChart data={chart} layout="vertical" margin={{left:2,right:10,top:15,bottom:3}}>
-     <CartesianGrid stroke="#28303b" strokeDasharray="3 5" horizontal={false}/><XAxis {...axis} type="number" domain={[(value:number)=>Math.min(value,0),(value:number)=>Math.max(value,0)]} tickFormatter={value=>compact.format(value)}/>
+     <CartesianGrid stroke="#28303b" strokeDasharray="3 5" horizontal={false}/><XAxis {...axis} type="number" domain={[(value:number)=>Math.min(value,0),(value:number)=>Math.max(value,0)]} tickFormatter={value=>integer.format(value)}/>
      <YAxis {...axis} type="category" dataKey="symbol" width={34} interval={0}/><ReferenceLine x={0} stroke="#606d81"/>
      <Tooltip contentStyle={tooltip} labelStyle={{color:'#e2e8f0'}} labelFormatter={(symbol)=>chart.find(row=>row.symbol===symbol)?.name??symbol} formatter={(value:number)=>[money(value),'Flujo neto']} cursor={{fill:'#25304a44'}}/>
      <Bar dataKey="value" maxBarSize={16} isAnimationActive={false}>{chart.map(row=><Cell key={row.symbol} fill={row.value<0?'#d78e98':'#86aee6'}/>)}</Bar>
@@ -120,19 +119,23 @@ function Managers({data,row}:{data:SectorTrends;row:SectorTrendRow}){
  return <Panel title="Posiciones declaradas por gestoras" detail={row.name+' · '+data.holdings.length+' de '+data.managersChecked+' gestoras con declaración procesada'}>
   {data.holdings.length?<div className="mt-4 divide-y divide-white/10 rounded-lg border border-white/10 px-3">
    {data.holdings.map(filing=>{
-    const report=filing.exposures.find(item=>item.symbol===row.symbol),now=report?.shares,previous=report?.previousShares;
-    const change=now!=null&&previous!=null?now-previous:null;
+    const positions=filing.exposures.filter(item=>item.sector===row.symbol).sort((a,b)=>(b.reportedValue??-1)-(a.reportedValue??-1));
     return <article key={filing.manager} className="py-3">
      <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-medium text-slate-100">{filing.manager}</h3><span className={quiet}>{fmtDate(filing.asOf)}</span></div>
-     <p className={'mt-1 '+quiet}>{now==null?'El ETF no figura en la declaración procesada.':integer.format(now)+' títulos declarados'}{change!==null?' · '+signed.format(change)+' respecto al trimestre anterior':''}</p>
-     {previous!=null&&now==null&&<p className={'mt-1 '+quiet}>{integer.format(previous)} títulos en el periodo anterior.</p>}
+     {positions.length>0?<ul className="my-2 space-y-1.5 border-l border-slate-700 pl-2.5">
+      {positions.map(item=>{
+       const change=item.shares!=null&&item.previousShares!=null?item.shares-item.previousShares:null;
+       const description=item.shares==null?'Deja de figurar en esta declaración':item.previousShares==null&&filing.previousPeriod?'Figura en este trimestre':integer.format(item.shares)+' títulos declarados';
+       return <li key={item.symbol} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px]"><span className="font-medium text-slate-200">{item.symbol}</span><span className="text-right text-slate-400">{description}{item.shares!=null&&item.previousShares==null&&filing.previousPeriod?' · '+integer.format(item.shares)+' títulos':''}{change!==null&&<span className={'ml-2 '+positiveTone(change)}>{signed.format(change)} títulos</span>}</span></li>;
+      })}
+     </ul>:<p className={'mt-1 '+quiet}>Sin posiciones de la muestra declaradas en este sector.</p>}
      <div className="mt-2 flex flex-wrap gap-3 text-[11px]"><Source source={{name:'Declaración SEC · '+fmtDate(filing.filedAt),asOf:filing.filedAt,url:filing.filingUrl}}/>
       {filing.previousUrl&&filing.previousPeriod&&<Source source={{name:'Trimestre anterior · '+fmtDate(filing.previousPeriod),asOf:filing.previousPeriod,url:filing.previousUrl}}/>}
      </div>
     </article>;
    })}
   </div>:<p className={'mt-5 '+quiet}>Pendiente de declaraciones comparables para la muestra.</p>}
-  <p className={'mt-3 '+quiet}>El 13F es una foto trimestral de los títulos declarados, con fecha de publicación posterior. La muestra cubre posiciones directas en {row.symbol}.</p>
+  <p className={'mt-3 '+quiet}>El 13F recoge títulos declarados al cierre del trimestre. La variación compara títulos del mismo valor en dos informes. La muestra cubre {row.symbol} y siete acciones representativas por sector{data.holdingsSampleAsOf?' según la composición del '+fmtDate(data.holdingsSampleAsOf):''}.</p>
  </Panel>;
 }
 

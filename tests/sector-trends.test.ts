@@ -80,12 +80,15 @@ test('13F compares consecutive quarters, counts shares separately from options a
   filing('2026-09-30',current,'81369Y803',210),
   filing('2026-09-30',current,'81369Y803',800,'Call'),
   filing('2026-09-30',current,'81369Y605',100),
+  filing('2026-09-30',current,'594918104',90),
+  filing('2026-06-30',previous,'594918104',70),
   filing('2026-06-30',previous,'81369Y803',140),
  ];
  const out=normalizeSectorFilings(manager,rows,true,now)!;
  assert.equal(out.asOf,'2026-09-30');assert.equal(out.previousPeriod,'2026-06-30');
- assert.deepEqual(out.exposures.find(item=>item.symbol==='XLK'),{symbol:'XLK',shares:210,previousShares:140,reportedValue:21000});
+ assert.deepEqual(out.exposures.find(item=>item.symbol==='XLK'),{sector:'XLK',symbol:'XLK',shares:210,previousShares:140,reportedValue:21000});
  assert.equal(out.exposures.find(item=>item.symbol==='XLF')?.previousShares,null);
+ assert.deepEqual(out.exposures.find(item=>item.symbol==='MSFT'),{sector:'XLK',symbol:'MSFT',shares:90,previousShares:70,reportedValue:9000});
  assert.equal(normalizeSectorFilings(manager,rows,false,now),null);
  assert.equal(normalizeSectorFilings(manager,[...rows,{...rows[0],form_type:'13F-HR/A'}],true,now),null);
 });

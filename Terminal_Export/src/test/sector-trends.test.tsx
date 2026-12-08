@@ -14,7 +14,7 @@ it('shows dated flows and real disclosed holdings, opens asset detail and identi
   {symbol:'XLK',name:'Tecnología',flow:{oneMonth:210,threeMonths:780},rating:'more favored',prices:null},
   {symbol:'XLF',name:'Finanzas',flow:null,rating:null,prices:null},
  ],flows:{source,title:'Flujos verificados'},market:null,views:source,managersChecked:2,holdings:[
-  {manager:'Gestora de prueba',asOf:'2026-09-30',previousPeriod:'2026-06-30',filedAt:'2026-11-16',filingUrl:'https://www.sec.gov/filing',previousUrl:null,exposures:[{symbol:'XLK',shares:1200,previousShares:1100,reportedValue:120000}]},
+  {manager:'Gestora de prueba',asOf:'2026-09-30',previousPeriod:'2026-06-30',filedAt:'2026-11-16',filingUrl:'https://www.sec.gov/filing',previousUrl:null,exposures:[{sector:'XLK',symbol:'XLK',shares:1200,previousShares:1100,reportedValue:120000}]},
  ]};
  api.mockResolvedValue({ok:true,json:async()=>value});
  const select=vi.fn();
@@ -27,7 +27,7 @@ it('shows dated flows and real disclosed holdings, opens asset detail and identi
  expect(select).toHaveBeenCalledWith('XLK');
  const table=screen.getByRole('table',{name:'Ranking y métricas de sectores'});
  fireEvent.click(within(table).getByRole('button',{name:/Finanzas/}));
- expect(screen.getByText('El ETF no figura en la declaración procesada.')).toBeVisible();
+ expect(screen.getByText('Sin posiciones de la muestra declaradas en este sector.')).toBeVisible();
  expect(screen.getByRole('button',{name:'Ficha de XLF'})).toBeVisible();
  expect(api).toHaveBeenCalledTimes(1);
 });

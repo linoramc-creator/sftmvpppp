@@ -1,3 +1,4 @@
+import {SECTOR_STOCK_SAMPLE} from './sector-stock-sample.ts';
 import {readRelativeCache,writeRelativeCache} from './relative-cache.ts';
 import {cached} from './panels.ts';
 import {TREND_SECTORS,type InstitutionalFiling,type SectorProxy} from './sector-trends-types.ts';
@@ -10,13 +11,18 @@ export const TRACKED_MANAGERS=[
 ] as const;
 type Manager=typeof TRACKED_MANAGERS[number];
 type Row=Record<string,unknown>;
-type Period={filed:string;url:string;positions:Map<SectorProxy,{shares:number;value:number|null}>};
+type Instrument={sector:SectorProxy;symbol:string};
+type Period={filed:string;url:string;positions:Map<string,Instrument&{shares:number;value:number|null}>};
 const endpoint='https://api.massive.com/stocks/filings/vX/13-F';
 const fields='filer_cik,accession_number,form_type,filing_date,period,shares_or_principal_amount,shares_or_principal_type,market_value,put_call,cusip,filing_url,investment_discretion';
 const rowOf=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const day=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const positive=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
-const lookup=new Map<string,SectorProxy>(TREND_SECTORS.map(sector=>[sector.cusip,sector.symbol]));
+const lookup=new Map<string,Instrument>();
+for(const sector of TREND_SECTORS){
+ lookup.set(sector.cusip,{sector:sector.symbol,symbol:sector.symbol});
+ for(const [symbol,cusip] of SECTOR_STOCK_SAMPLE[sector.symbol])lookup.set(cusip,{sector:sector.symbol,symbol});
+}
 const filingId=(value:unknown)=>typeof value==='string'&&/^\d{10}-\d{2}-\d{6}$/.test(value)?value:null;
 function link(value:unknown,manager:Manager,accession:string){
  try{
@@ -41,27 +47,28 @@ export function normalizeSectorFilings(manager:Manager,input:unknown[],complete:
   const reports=grouped.get(period)??new Map<string,Period>();
   const report=reports.get(accession)??{filed,url,positions:new Map()};
   reports.set(accession,report);grouped.set(period,reports);
-  const symbol=lookup.get(String(row.cusip)),shares=positive(row.shares_or_principal_amount),amount=positive(row.market_value);
-  if(!symbol||shares===null||!Number.isSafeInteger(shares)||row.shares_or_principal_type!=='SH'||row.put_call!==null&&row.put_call!==undefined&&row.put_call!=='')continue;
-  const rowId=[accession,symbol,shares,amount,row.investment_discretion].join(':');
+  const cusip=String(row.cusip),instrument=lookup.get(cusip),shares=positive(row.shares_or_principal_amount),amount=positive(row.market_value);
+  if(!instrument||shares===null||!Number.isSafeInteger(shares)||row.shares_or_principal_type!=='SH'||row.put_call!==null&&row.put_call!==undefined&&row.put_call!=='')continue;
+  const rowId=[accession,cusip,shares,amount,row.investment_discretion].join(':');
   if(seen.has(rowId))continue;
   seen.add(rowId);
-  const existing=report.positions.get(symbol);
-  report.positions.set(symbol,{shares:shares+(existing?.shares??0),value:!existing?amount:existing.value===null||amount===null?null:existing.value+amount});
+  const existing=report.positions.get(cusip);
+  report.positions.set(cusip,{...instrument,shares:shares+(existing?.shares??0),value:!existing?amount:existing.value===null||amount===null?null:existing.value+amount});
  }
  const dates=[...grouped.keys()].sort().reverse(),asOf=dates[0];
  if(!asOf||now-Date.parse(asOf)>170*DAY||amended.has(asOf)||grouped.get(asOf)?.size!==1)return null;
  const latest=[...grouped.get(asOf)!.values()][0],prev=dates[1];
  const distance=prev?(Date.parse(asOf)-Date.parse(prev))/DAY:0;
  const prior=prev&&distance>=89&&distance<=93&&!amended.has(prev)&&grouped.get(prev)?.size===1?[...grouped.get(prev)!.values()][0]:null;
- const tickers=new Set([...latest.positions.keys(),...(prior?.positions.keys()??[])]);
- return {manager:manager.name,asOf,previousPeriod:prior?prev:null,filedAt:latest.filed,filingUrl:latest.url,previousUrl:prior?.url??null,exposures:[...tickers].map(symbol=>({
-  symbol,shares:latest.positions.get(symbol)?.shares??null,previousShares:prior?.positions.get(symbol)?.shares??null,reportedValue:latest.positions.get(symbol)?.value??null,
- }))};
+ const identifiers=new Set([...latest.positions.keys(),...(prior?.positions.keys()??[])]);
+ return {manager:manager.name,asOf,previousPeriod:prior?prev:null,filedAt:latest.filed,filingUrl:latest.url,previousUrl:prior?.url??null,exposures:[...identifiers].map(cusip=>{
+  const instrument=lookup.get(cusip)!;
+  return {...instrument,shares:latest.positions.get(cusip)?.shares??null,previousShares:prior?.positions.get(cusip)?.shares??null,reportedValue:latest.positions.get(cusip)?.value??null};
+ })};
 }
 export async function sectorInstitutionalFilings(key:string,now=Date.now()){
  if(!key)return [];
- const cacheKey='sector-13f-v1';
+ const cacheKey='sector-13f-v2';
  return cached(cacheKey,8*3600000,async()=>{
   const prior=await readRelativeCache(cacheKey);if(Array.isArray(prior)&&prior.length)return prior as InstitutionalFiling[];
   const results:InstitutionalFiling[]=[];
