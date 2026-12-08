@@ -33,3 +33,19 @@ test('preserves enriched entries and deduplicates tracking links while excluding
  assert.equal(desk.some(row=>row.url===noise.url),false);
  assert.deepEqual(selectFeedNews(desk,'geo','','','',now).map(row=>row.url),[geo.url]);
 });
+
+test('sector specialists contribute concrete banking, real estate and utility developments',()=>{
+ const updates=[
+  article('Illinois credit union to buy Chicago-area bank','https://www.bankingdive.com/news/credit-union-bank/'),
+  article('Mortgage REIT to be delisted from NYSE','https://www.bisnow.com/news/national/mortgage-reit'),
+  article('PPL utilities disclose 19% cost increase for Kentucky gas-fired power project','https://www.utilitydive.com/news/power-project/'),
+ ];
+ const promotion=article('Sponsored content: New REIT to be delisted from NYSE','https://www.bisnow.com/studio-b/promotion');
+ const desk=buildNewsDesk([],[],[...updates,promotion],54,now);
+ for(const [index,sector] of (['financials','realEstate','utilities'] as const).entries()){
+  const result=desk.find(row=>row.url===updates[index].url);
+  assert.ok(result?.classification?.sectors.includes(sector));
+  assert.ok(result.classification.material);
+ }
+ assert.equal(desk.some(row=>row.url===promotion.url),false);
+});

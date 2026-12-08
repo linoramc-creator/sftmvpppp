@@ -10,6 +10,8 @@ export const MARKET_PUBLISHERS=[
  {host:'bankingdive.com',name:'Banking Dive',region:'us',open:true,sector:'financials',feeds:['https://www.bankingdive.com/feeds/news/']},
  {host:'manufacturingdive.com',name:'Manufacturing Dive',region:'us',open:true,sector:'industrials',feeds:['https://www.manufacturingdive.com/feeds/news/']},
  {host:'supplychaindive.com',name:'Supply Chain Dive',region:'us',open:true,sector:'industrials',feeds:['https://www.supplychaindive.com/feeds/news/']},
+ {host:'utilitydive.com',name:'Utility Dive',region:'us',open:true,sector:'utilities',feeds:['https://www.utilitydive.com/feeds/news/']},
+ {host:'bisnow.com',name:'Bisnow',region:'us',open:true,sector:'realEstate',feeds:['https://www.bisnow.com/rss-feed/national']},
  {host:'eia.gov',name:'U.S. Energy Information Administration',region:'us',open:true,sector:'energy',feeds:['https://www.eia.gov/rss/todayinenergy.xml']},
 ] as const;
 

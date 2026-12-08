@@ -29,6 +29,11 @@ const materialMacro=/\b(?:(?:mantiene|recorta|sube|baja|eleva) los tipos|inflati
 const energyMaterial=/\b(?:oil output|gas output|electricity rates?|rate hike|grid capacity|supply disruption|production outage|grid reliability|pipeline (?:approval|closure)|lng exports?|oil production|refinery outage|opec|exportaciones? de (?:gas|petroleo)|suministro de (?:gas|petroleo)|seguridad energetica|corte de suministro)\b/;
 const filler=/\b(?:opinion:|opinion \||opinion about|explainer:|what to know about|everything you need to know|podcast|newsletter|weekend reads|background briefing|roundup of the week|your money|look ahead|preview|will .{0,35} (?:announce|report)|agenda de (?:hoy|la semana)|que saber sobre|guia para|que debes saber)\b/;
 const sectorEvent=/\b(?:drug approval|clinical hold|phase [123] (?:trial|results)|(?:fda|ema) (?:approves|clears|rejects)|(?:clinical|drug) trial (?:meets|misses|fails)|sales forecast|earnings outlook|quarterly sales|quarterly earnings|raises? (?:sales|profit) guidance|(?:stops?|halts?|suspends?) production|(?:adds?|closes?|opens?) (?:a )?(?:factory|refinery|plant)|factory orders|manufacturers.{0,25}outlook|rate hike|refinery outage|(?:fuel|oil|gas) (?:market|production|supply)|credit losses|default rates|(?:eu|ec) (?:clears|approves) (?:merger|deal)|taux directeurs|chiffre d.affaires|benefices trimestriels|offre publique d.achat|autoriza.{0,32}(?:farmaco|fusion)|ensayo fase [123]|recorta.{0,18}previsiones)\b/;
+const industryEvents:Partial<Record<Sector,RegExp>>={
+ financials:/\b(?:(?:credit union|bank)\b.{0,40}\b(?:to buy|buys|to acquire|acquires|to merge|merges)\b.{0,40}\b(?:bank|credit union)|(?:bank|fdic|occ|regulator)\b.{0,40}\b(?:approves? (?:the )?merger|capital requirements|loan provisions))\b/,
+ realEstate:/\b(?:declares bankruptcy|files? for bankruptcy|delisted from|mortgage fraud probes?|reit\b.{0,50}\b(?:cuts? dividend|sells? (?:assets|properties)|refinances?))\b/,
+ utilities:/\b(?:(?:utilities|power|utility)\b.{0,32}\b\d+(?:[.,]\d+)?% (?:cost increase|cost overrun)|court\b.{0,32}\b(?:halts?|blocks?|rejects?).{0,55}\b(?:plant|pipeline|merger))\b/,
+};
 const publisherFiller=/\b(?:personal finance|tax return|your retirement|my (?:husband|wife|mother|brother|sister)|my (?:portfolio|money)|is it time to buy|how should i invest|(?:podcast|newsletter|sponsored content|press release|investor deadline)|investing club|cnbc pro|lottery|(?:trade|travel) tips)\b/;
 const sectors:Record<Sector,RegExp>={
  technology:/\b(?:semiconductor\w*|chips?|chipmakers?|ai chip|inteligencia artificial|artificial intelligence|software|cloud computing|data cent(?:er|re)s?|centros de datos|tecnolog\w*|halbleiter|cybersecurity)\b/,
@@ -51,9 +56,10 @@ export function classifyFeedNews(article:Article):FeedNewsClass{
  if(macro.test(body)||from(host,['federalreserve.gov','ecb.europa.eu'])&&materialMacro.test(title))topics.push('macro');
  if(company.test(body))topics.push('company');
  const directPolicy=/\b(?:sanctions?|sanciones|tariffs?|aranceles|embargo|export controls?|restricciones a la exportacion|trade truce|acuerdo comercial|blockade|bloqueo portuario|ceasefire|alto el fuego)\b/;
- const material=!filler.test(title)&&(
+ const industryEvent=!!(publisher&&'sector' in publisher&&industryEvents[publisher.sector]?.test(title));
+ const material=!filler.test(title)&&!publisherFiller.test(title)&&(
   (action.test(title)||/\d[\s.,]*%|\b(?:basis points?|puntos basicos|bps)\b/.test(title))&&(materialMacro.test(title)||company.test(title)||market.test(title)||energyMaterial.test(title))
-  ||sectorEvent.test(title)&&(!isGeopoliticalTopic(article)||geo)
+  ||(sectorEvent.test(title)||industryEvent)&&(!isGeopoliticalTopic(article)||geo)
   ||geo&&directPolicy.test(title)&&action.test(title)
   ||from(host,['federalreserve.gov','ecb.europa.eu'])&&/\b(?:fomc statement|monetary policy decisions?|decisiones de politica monetaria|discount rate meetings?)\b/.test(title)
  );
