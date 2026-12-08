@@ -15,7 +15,7 @@ import { treasury, earnings, type TreasuryPoint, type EarningsEvent } from './fe
 import { summarizeNews } from './news-summary-ai.ts';
 import {eodhdNews} from './eodhd-news.ts';
 import {marketJson} from './eodhd-market-fetch.ts';
-import {buildNewsDesk,classifyFeedNews,marketRelevantLocal,type FeedNewsClass} from './feed-news-topics.ts';
+import {buildNewsDesk,classifyFeedNews,diverseFeedNews,marketRelevantLocal,type FeedNewsClass} from './feed-news-topics.ts';
 export type { OpinionsPanel } from "./editorial.ts";
 // On-demand panels with bounded per-isolate cache and request coalescing.
 type Row = Record<string, any>;
@@ -223,29 +223,33 @@ export async function feedMarketsPanel(env:Env,symbols:string[]=[],preferences:F
     return {fetchedAt:new Date().toISOString(),groups,treasury:bonds,earnings:events,watchlist,headlines:[],geopolitics:[]};
   });
 }
+export async function findSectorFlowReports(key:string){
+ const report=await search('State Street Investment Management Monthly ETF Flows sector flows Matthew Bartolini latest report',key,false,['ssga.com'],45,7);
+ return report.map(item=>item.url);
+}
 export async function marketFeedPanel(env: Env, part: "all"|"news" = "all"): Promise<MarketFeed> {
-  const cacheKey = `feed:v4:${part}:${new Date().toISOString().slice(0, 13)}`;
+  const cacheKey = `feed:v5:${part}:${new Date().toISOString().slice(0, 13)}`;
   return cached(cacheKey, 5 * 60000, async () => {
     const marketRequest=part==='all'?feedMarketsPanel(env):Promise.resolve(null);
-    const [primary,rss]=await Promise.all([eodhdNews(),cached('publisher-rss-v3',300000,publisherNews)]),primaryKeys=new Set(primary.map(a=>newsKey(a.url)));
+    const [primary,rss,marketNews]=await Promise.all([eodhdNews(),cached('publisher-rss-v4',300000,publisherNews),massiveNews(env.MASSIVE_API_KEY)]),primaryKeys=new Set(primary.map(a=>newsKey(a.url)));
     const priority=(a:Article,b:Article)=>Number(primaryKeys.has(newsKey(b.url)))-Number(primaryKeys.has(newsKey(a.url)))||newsOrder(a,b);
-    const headlines:Article[]=[...primary,...rss],geoCandidates:Article[]=[];
-    const chooseHeadlines=()=>balanceAccess(curateFeed(headlines.filter(a=>!isGeopoliticalTopic(a)),80).sort(priority),9);
+    const headlines:Article[]=[...primary,...rss,...marketNews],geoCandidates:Article[]=[];
+    const editions=(article:Article)=>Math.floor(articleTime(article)/(4*HOUR));
+    const chooseHeadlines=()=>diverseFeedNews(curateFeed(headlines.filter(a=>!isGeopoliticalTopic(a)),120).sort((a,b)=>editions(b)-editions(a)||Number(classifyFeedNews(b).material)-Number(classifyFeedNews(a).material)||priority(a,b)),12);
     const chooseGeopolitics=()=>balanceAccess(curateFeed(geopoliticalNews([...geoCandidates,...headlines]),64).sort(priority),8);
     const needGeneral=chooseHeadlines().length<9,needGeo=chooseGeopolitics().length<6;
-    const [yahoo,finnhub,fmp,web,geopolitical,massive,spanishGeo]=needGeneral||needGeo?await Promise.all([
+    const [yahoo,finnhub,fmp,web,geopolitical,spanishGeo]=needGeneral||needGeo?await Promise.all([
       needGeneral?get('https://query1.finance.yahoo.com/v1/finance/search?q=global%20markets%20oil%20gold%20currencies&newsCount=25&quotesCount=0',{headers:{'User-Agent':'Mozilla/5.0'}}):null,
       needGeneral&&env.FINNHUB_KEY?get(`https://finnhub.io/api/v1/news?category=general&token=${encodeURIComponent(env.FINNHUB_KEY)}`):null,
       needGeneral&&env.FMP_KEY?get(`https://financialmodelingprep.com/api/v3/stock_news?limit=40&apikey=${encodeURIComponent(env.FMP_KEY)}`):null,
       needGeneral?search('global markets stocks bonds oil gold currencies central banks latest',env.TAVILY_KEY,true,NEWS_DOMAINS,2,18):Promise.resolve([]),
       needGeo?search('latest geopolitical decisions sanctions tariffs sovereign bond yields equities oil supply commercial shipping disruption',env.TAVILY_KEY,true,NEWS_DOMAINS,1,20):Promise.resolve([]),
-      massiveNews(env.MASSIVE_API_KEY),
       needGeo?search('última hora geopolítica aranceles sanciones bonos soberanos bolsas petróleo interrupción suministro comercio',env.TAVILY_KEY,true,SPANISH_NEWS_DOMAINS,2,14):Promise.resolve([]),
-    ]):[null,null,null,[],[],[],[]];
+    ]):[null,null,null,[],[],[]];
     for (const row of ((yahoo as Row)?.news ?? [])) headlines.push({ title: String(row.title ?? ''), url: String(row.link ?? ''), source: String(row.publisher ?? ''), date: day(row.providerPublishTime) ?? '', publishedAt:typeof row.providerPublishTime==='number'?new Date(row.providerPublishTime*1000).toISOString():undefined, excerpt: '', image: validFeedImage(row.thumbnail?.resolutions?.filter((r:Row)=>r.width>=400&&r.height>=220&&r.width/r.height>=1.25&&r.width/r.height<=2.6).sort((a:Row,b:Row)=>b.width-a.width)[0]?.url) });
     for (const row of (Array.isArray(finnhub) ? finnhub : [])) headlines.push({ title: String(row.headline ?? ''), url: String(row.url ?? ''), source: String(row.source ?? ''), date: day(row.datetime) ?? '', publishedAt:typeof row.datetime==='number'?new Date(row.datetime*1000).toISOString():undefined, excerpt: String(row.summary ?? ''), image: validFeedImage(row.image) });
     for (const row of (Array.isArray(fmp) ? fmp : [])) headlines.push({ title: String(row.title ?? ''), url: String(row.url ?? ''), source: String(row.site ?? row.publisher ?? ''), date: day(row.publishedDate) ?? '', publishedAt:typeof row.publishedDate==='string'&&Number.isFinite(Date.parse(row.publishedDate))?new Date(row.publishedDate).toISOString():undefined, excerpt: String(row.text ?? ''), image: validFeedImage(row.image) });
-    headlines.push(...web,...massive);
+    headlines.push(...web);
     geoCandidates.push(...geopolitical,...spanishGeo);
     const geopolitics=chooseGeopolitics();
     // Partition BEFORE either limit. Political stories beyond the eight selected
@@ -255,7 +259,7 @@ export async function marketFeedPanel(env: Env, part: "all"|"news" = "all"): Pro
     const [covers,geoCovers,summaries]=await Promise.all([Promise.all(selected.map(enrich)),Promise.all(geopolitics.map(enrich)),summarizeNews([...selected,...geopolitics],env.GEMINI_API_KEY)]);
     covers.forEach((article,index)=>article.keyPoints=summaries[index].keyPoints);
     geoCovers.forEach((article,index)=>article.keyPoints=summaries[selected.length+index].keyPoints);
-    const newsDesk=buildNewsDesk(covers,geoCovers,curateFeed([...headlines,...geoCandidates].sort(newsOrder),160));
+    const newsDesk=buildNewsDesk(covers,geoCovers,curateFeed([...headlines,...geoCandidates].sort(newsOrder),190));
     const market=await marketRequest;
     return { fetchedAt: new Date().toISOString(), groups:market?.groups??[], headlines:covers, geopolitics:geoCovers, newsDesk, treasury:market?.treasury??[], earnings:market?.earnings??[] };
   });

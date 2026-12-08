@@ -76,7 +76,7 @@ export function classify(body: Body): {request_class:string;report_kind?:string;
   if(body.panel==='correlation'&&body.range!==undefined&&!['1m','3m','6m','1y'].includes(body.range))throw new BetaError(400,'Ventana inválida.');
   const symbol = (v: unknown) => typeof v==='string'&&SYMBOL.test(v.trim().toUpperCase());
   if(body.ticker!==undefined&&!symbol(body.ticker))throw new BetaError(400,'Ticker inválido.');
-  if(body.subject!==undefined&&!['bonds','bondsCredit','feed','feedMarkets','feedNews','stockResearchRadar'].includes(body.panel)&&(typeof body.subject!=='string'||body.subject.trim().length<1||body.subject.length>(body.accountAction==='researchSave'?120:80)))throw new BetaError(400,'Activo inválido.');
+  if(body.subject!==undefined&&!['bonds','bondsCredit','feed','feedMarkets','feedNews','stockResearchRadar','sectorTrends'].includes(body.panel)&&(typeof body.subject!=='string'||body.subject.trim().length<1||body.subject.length>(body.accountAction==='researchSave'?120:80)))throw new BetaError(400,'Activo inválido.');
   if(body.accountAction){
     const comparison=labComparisonClass(body);if(comparison)return {request_class:comparison};
     const lab=mensorLabRequestClass(body);if(lab)return {request_class:lab};
@@ -90,8 +90,8 @@ export function classify(body: Body): {request_class:string;report_kind?:string;
   if(body.panel){
     if(body.panel==='feedMarkets'&&feedSymbols(body.subject)===null)throw new BetaError(400,'Lista de seguimiento inválida.');
     if(body.panel==='feedMarkets'&&(body.feedGroups===null||!normalizeFeedPreferences(body.feedGroups)))throw new BetaError(400,'Configuración de mercado inválida.');
-    if(!['feed','feedMarkets','feedNews','stockResearchRadar','bonds','bondsCredit','bondsCreditNews','issuerResearch','earningsPreview','earningsReview','instrumentSearch','sectorActivity','sectorComparables','news','institutional','business','assetSnapshot','assetCandles','assetInsights','extendedHours','regularQuote','assetContext','marketPulse','comparison','correlation','relativeComparison','marketComparison'].includes(body.panel))throw new BetaError(400,'Panel inválido.');
-    if(body.panel==='stockResearchRadar'){
+    if(!['feed','feedMarkets','feedNews','stockResearchRadar','sectorTrends','bonds','bondsCredit','bondsCreditNews','issuerResearch','earningsPreview','earningsReview','instrumentSearch','sectorActivity','sectorComparables','news','institutional','business','assetSnapshot','assetCandles','assetInsights','extendedHours','regularQuote','assetContext','marketPulse','comparison','correlation','relativeComparison','marketComparison'].includes(body.panel))throw new BetaError(400,'Panel inválido.');
+    if(body.panel==='stockResearchRadar'||body.panel==='sectorTrends'){
       if(Object.keys(body).some(key=>!['panel','subject'].includes(key))||body.subject!==undefined&&body.subject!=='')throw new BetaError(400,'Consulta de radar inválida.');
       return {request_class:'data'};
     }

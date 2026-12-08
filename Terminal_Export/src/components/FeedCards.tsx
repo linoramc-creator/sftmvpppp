@@ -1,3 +1,4 @@
+import {marketPublisher} from '../../../supabase/functions/analyze-ticker/market-publishers';
 import { photoUrl } from '../../../supabase/functions/analyze-ticker/news-covers';
 import {useId,useState} from 'react';
 import {ArrowUpRight} from 'lucide-react';
@@ -24,7 +25,7 @@ export function articleSource(article:Article):{url:string;label:string}|null{
     const source=typeof article.source==='string'?article.source.trim():'';
     const sourceKey=newsIdentity(source.replace(/^the\s+/i,''));
     const labelled=source&&source.length<=100&&!dataSource.test(source)&&!/[/<>=@\p{Cc}\p{Cf}]/u.test(source)&&sourceKey&&newsIdentity(host).includes(sourceKey)?source:null;
-    return {url:url.href,label:known??labelled??host};
+    return {url:url.href,label:known??marketPublisher(host)?.name??labelled??host};
   }catch{return null;}
 }
 export function NewsSource({article}:{article:Article}){

@@ -1,8 +1,9 @@
+import type {AnalyticsFundamentalInput} from './analytics-types.ts';
 import type {History} from './relative-comparison.ts';
 import type {StockRadarHistory} from './stock-research-radar.ts';
 
 type Row=Record<string,any>;
-export type StockRadarFallbackDependencies={summary:(symbol:string,modules:string)=>Promise<Row|null>;timeseries:(symbol:string)=>Promise<unknown[]|null>;history?:(symbol:string)=>Promise<History|null>;fmpRead?:(path:string,query:Record<string,string|number>)=>Promise<unknown>;now?:number};
+export type StockRadarFallbackDependencies={summary:(symbol:string,modules:string)=>Promise<Row|null>;timeseries:(symbol:string)=>Promise<unknown[]|null>;history?:(symbol:string)=>Promise<History|null>;fmpRead?:(path:string,query:Record<string,string|number>)=>Promise<unknown>;statements?:(symbol:string)=>Promise<AnalyticsFundamentalInput|null>;now?:number};
 const object=(v:unknown):Row=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Row:{};
 const num=(v:unknown):number|null=>typeof v==='number'&&Number.isFinite(v)?v:v&&typeof v==='object'?num((v as Row).raw):typeof v==='string'&&/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v.trim())&&Number.isFinite(Number(v))?Number(v):null;
 const text=(v:unknown,max=300)=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,max):'';
@@ -65,7 +66,30 @@ export function stockRadarHistoryFromRelative(symbol:string,expectedCurrency:str
  const points:StockRadarHistory['points']=[];for(let i=0;i<input.dates.length&&i<600;i++){const at=day(input.dates[i],now),adjusted=num(input.closes[i]),close=num(input.raw[i]),volume=num(input.volumes[i]);if(!at||adjusted===null||adjusted<=0||close===null||close<=0)continue;points.push({date:at,adjustedClose:adjusted,close,volume:volume!==null&&volume>=0?volume:null});}
  return points.length?{symbol,currency:input.currency,points}:null;
 }
-const hasStatements=(raw:Row|null)=>Object.keys(object(raw?.Financials?.Income_Statement?.quarterly)).length>=5&&Object.keys(object(raw?.Financials?.Cash_Flow?.quarterly)).length>=4;
+function hasStatements(raw:Row|null){
+ const income=object(raw?.Financials?.Income_Statement?.quarterly),cash=object(raw?.Financials?.Cash_Flow?.quarterly);
+ const dates=Object.keys(income).sort().slice(-5);
+ return dates.length>=5&&dates.slice(-4).every(date=>{
+  const statement=object(income[date]),flow=object(cash[date]);
+  return num(statement.totalRevenue)!==null&&num(statement.netIncome)!==null&&num(flow.totalCashFromOperatingActivities)!==null
+   &&(num(flow.freeCashFlow)!==null||num(flow.capitalExpenditures)!==null)
+   &&currency(statement.currency_symbol)!==null&&statement.currency_symbol===flow.currency_symbol;
+ });
+}
+function withStatements(raw:Row|null,evidence:AnalyticsFundamentalInput|null,symbol:string){
+ if(!raw||evidence?.symbol!==symbol)return raw;
+ const income:Row={},cash:Row={};
+ for(const point of evidence.rows.filter(row=>row.periodType==='3M'&&currency(row.currency)&&row.filingDate&&row.filingDate>=row.date)){
+  const value=point.values,base={date:point.date,filing_date:point.filingDate,currency_symbol:point.currency};
+  if(value.revenue!=null&&value.netIncome!=null)income[point.date]={...base,totalRevenue:value.revenue,netIncome:value.netIncome,grossProfit:value.grossProfit};
+  if(value.operatingCashFlow!=null&&(value.freeCashFlow!=null||value.capex!=null))cash[point.date]={...base,totalCashFromOperatingActivities:value.operatingCashFlow,freeCashFlow:value.freeCashFlow,capitalExpenditures:value.capex};
+ }
+ const latest=Object.keys(income).sort().at(-1);
+ if(!latest)return raw;
+ const financials={...raw.Financials,Income_Statement:{currency_symbol:income[latest].currency_symbol,quarterly:income},Cash_Flow:{currency_symbol:income[latest].currency_symbol,quarterly:cash}};
+ const next={...raw,Financials:financials,Highlights:{...raw.Highlights,MostRecentQuarter:latest}};
+ return hasStatements(next)?next:raw;
+}
 /** Transport injection reuses the authenticated server readers. It never asks
  * Gemini to reconstruct statements and never imports the HTTP entry point. */
 export function createStockRadarFallback(deps:StockRadarFallbackDependencies){
@@ -76,10 +100,11 @@ export function createStockRadarFallback(deps:StockRadarFallbackDependencies){
    const summary=await deps.summary(symbol,'quoteType,assetProfile,financialData,summaryDetail,defaultKeyStatistics,price,topHoldings').catch(()=>null),type=summary?.quoteType?.quoteType??summary?.price?.quoteType;
    const series=type==='ETF'?null:summary?await deps.timeseries(symbol).catch(()=>null):null,raw=stockRadarRawFromYahoo(symbol,summary,series,now);
    if(raw?.General?.Type==='ETF'||hasStatements(raw))return raw;
-   if(!deps.fmpRead)return raw;
-   const profile=await deps.fmpRead('profile',{symbol}).catch(()=>null);if(!Array.isArray(profile)||!profile.length)return raw;
+   const alternativeStatements=async()=>deps.statements?withStatements(raw,await deps.statements(symbol).catch(()=>null),symbol):raw;
+   if(!deps.fmpRead)return alternativeStatements();
+   const profile=await deps.fmpRead('profile',{symbol}).catch(()=>null);if(!Array.isArray(profile)||!profile.length)return alternativeStatements();
    const [income,cash,quote]=await Promise.all([deps.fmpRead('income-statement',{symbol,period:'quarter',limit:8}).catch(()=>null),deps.fmpRead('cash-flow-statement',{symbol,period:'quarter',limit:8}).catch(()=>null),deps.fmpRead('quote',{symbol}).catch(()=>null)]),alternative=stockRadarRawFromFmp(symbol,profile,income,cash,[],now,quote);
-   return hasStatements(alternative)?alternative:raw;
+   return hasStatements(alternative)?alternative:alternativeStatements();
   })();if(pending.size>=100)pending.delete(pending.keys().next().value!);pending.set(symbol,{expires:now+6*3600000,task});void task.then(value=>{if(!value&&pending.get(symbol)?.task===task)pending.set(symbol,{expires:clock()+60000,task});});return task;
  };
  return {fundamentals,history:async(symbol:string,c:string)=>deps.history?stockRadarHistoryFromRelative(symbol,c,await deps.history(symbol).catch(()=>null),clock()):null};

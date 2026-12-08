@@ -1,3 +1,5 @@
+import {sectorTrends} from './sector-trends.ts';
+import {findSectorFlowReports} from './panels.ts';
 import {streamReport,REPORT_MODELS,type GeminiResult} from './report-models.ts';
 import {reportNewsContext} from './news-sources.ts';
 import {feedSymbols} from './feed-quotes.ts';
@@ -28,7 +30,7 @@ import {issuerResearch} from './issuer-research.ts';
 import {earningsPreview} from './earnings-preview.ts';
 import {earningsReview} from './earnings-review.ts';
 import {analyticsValuation} from './analytics-valuation.ts';
-import {loadStockResearchRadar} from './stock-research-radar.ts';
+import {emptyStockResearchRadar,loadStockResearchRadar} from './stock-research-radar.ts';
 import {portfolioLabResponse} from './portfolio-lab.ts';
 import {sharedStockRadar} from './stock-radar-cache.ts';
 import {createStockRadarFallback} from './stock-radar-fallback.ts';
@@ -4013,8 +4015,16 @@ Deno.serve((req) => secureRequest(req, async (body,user) => {
       if(body.panel==='issuerResearch')return panelJson(await issuerResearch(String(body.subject).trim().toUpperCase()));
       if(body.panel==='earningsReview')return panelJson(await earningsReview(String(body.subject).trim().toUpperCase(),env,{summary:eYahooQuoteSummary,timeseries:yfFundamentalsTimeseries}));
       if(body.panel==='earningsPreview')return panelJson(await earningsPreview(String(body.subject).trim().toUpperCase(),body.eventDate,env));
+      if(body.panel==='sectorTrends')return panelJson(await sectorTrends({key:env.MASSIVE_API_KEY,configuredFlow:Deno.env.get('SECTOR_FLOWS_URL'),discover:()=>findSectorFlowReports(env.TAVILY_KEY)}));
       if(body.panel==='stockResearchRadar'){
-        const result=await sharedStockRadar(()=>loadStockResearchRadar({fallback:createStockRadarFallback({summary:eYahooQuoteSummaryFallback,timeseries:yfFundamentalsTimeseries,history:relativeHistory,fmpRead:(path,query)=>radarFmpRead(env.FMP_KEY,path,query)})}));
+        const result=await sharedStockRadar(()=>loadStockResearchRadar({
+          referenceUniverse:true,
+          fallback:createStockRadarFallback({
+            summary:eYahooQuoteSummaryFallback,timeseries:yfFundamentalsTimeseries,history:relativeHistory,
+            fmpRead:(path,query)=>radarFmpRead(env.FMP_KEY,path,query),
+            statements:symbol=>analyticsFundamentals(symbol,new Date(Date.now()-650*86400000).toISOString().slice(0,10),new Date().toISOString().slice(0,10),{timeseries:async()=>null}),
+          }),
+        }),{empty:()=>emptyStockResearchRadar(Date.now(),'La actualización está pendiente de recibir una muestra suficiente de cuentas y cierres recientes.')});
         return new Response(JSON.stringify(result.data),{status:result.status,headers:{...corsHeaders,'Content-Type':'application/json',...(result.status===202?{'Retry-After':'8'}:{})}});
       }
       if(body.panel === "extendedHours") return panelJson(await extendedHours(String(body.subject).trim().toUpperCase(),env.MASSIVE_API_KEY,eYahooQuoteSummary));
@@ -4037,14 +4047,14 @@ Deno.serve((req) => secureRequest(req, async (body,user) => {
             if(!expiries.length)return null;const raw=await oYahooOptions(symbol,expiries[0]);return {...raw,expiry:oIsoFromEpoch(expiries[0])};
           }catch{return null;}
         }),
-        news:async()=>{const feed=await sharedFeed('feed-news-v9',()=>marketFeedPanel(env,'news'));return [...feed.geopolitics,...feed.headlines];},
+        news:async()=>{const feed=await sharedFeed('feed-news-v10',()=>marketFeedPanel(env,'news'));return [...feed.geopolitics,...feed.headlines];},
         };
         const symbols=body.symbols.map((s:string)=>s.trim().toUpperCase());
         return panelJson(body.panel==='marketComparison'?await marketComparison(symbols,body.range??'6m',body.includeAnalysis===true,env,relativeDeps):await relativeComparison(symbols as [string,string],body.includeAi===true,env,relativeDeps));
       }
       if (body.panel === "feedMarkets") {const symbols=feedSymbols(body.subject)!,groups=normalizeFeedPreferences(body.feedGroups)!;return panelJson(await sharedFeed(await feedPreferencesKey(symbols,groups),()=>feedMarketsPanel(env,symbols,groups,false),{ttlMs:45000,maxStaleMs:90000,staleWhileRevalidate:false}));}
-      if (body.panel === "feedNews") return panelJson(await sharedFeed("feed-news-v9",()=>marketFeedPanel(env,"news")));
-      if (body.panel === "feed") return panelJson(await sharedFeed("feed-all-v12",()=>marketFeedPanel(env)));
+      if (body.panel === "feedNews") return panelJson(await sharedFeed("feed-news-v10",()=>marketFeedPanel(env,"news")));
+      if (body.panel === "feed") return panelJson(await sharedFeed("feed-all-v13",()=>marketFeedPanel(env)));
       if (body.panel === "bonds") return panelJson(await bondsPanel(env, deps));
       if (body.panel === "comparison") return panelJson(await comparison(body.symbols.map((s:string)=>s.trim().toUpperCase()),env.FMP_KEY));
       if (body.panel === "correlation") return panelJson(await correlations(body.symbols.map((s:string)=>s.trim().toUpperCase()),typeof body.range==="string"?body.range:"3m"));

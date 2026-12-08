@@ -10,14 +10,19 @@ import type {ResearchMetric} from './research-types.ts';
 type Row=Record<string,any>;
 export type StockRadarCategory='Calidad y crecimiento'|'Mejora de expectativas'|'Fortaleza relativa';
 export type StockRadarCandidate={symbol:string;name:string;sector:string;category:StockRadarCategory;asOf:string;financialDate:string;recordDate:string;metrics:ResearchMetric[];reasons:string[];risks:string[];watchpoints:string[];evidenceCount:number;score?:RadarScore};
-export type StockResearchRadar={fetchedAt:string;asOf:string;horizonMonths:6;status:'ready'|'partial'|'unavailable';refreshing?:boolean;universe:{label:string;size:number;screened:number;coverage:string};candidates:StockRadarCandidate[];methodology:{selection:string;criteria:string[]};coverageNotes:string[]};
+export type StockResearchRadar={fetchedAt:string;asOf:string;horizonMonths:6;status:'ready'|'partial'|'unavailable';refreshing?:boolean;stale?:boolean;universe:{label:string;size:number;screened:number;coverage:string};candidates:StockRadarCandidate[];methodology:{selection:string;criteria:string[]};coverageNotes:string[]};
 export type StockRadarHistory={symbol:string;currency:string;points:{date:string;close:number;adjustedClose:number;volume:number|null}[]};
-export type StockRadarDependencies={request?:typeof eodhdGet;fundamentals?:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>;fallback?:{fundamentals:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>};now?:number};
+export type StockRadarDependencies={request?:typeof eodhdGet;fundamentals?:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>;fallback?:{fundamentals:(symbol:string)=>Promise<Row|null>;history?:(symbol:string,currency:string)=>Promise<StockRadarHistory|null>};referenceUniverse?:boolean;now?:number};
 type UniverseEntry={symbol:string;sector:string;priority:number;screened:boolean};
 type Universe={entries:UniverseEntry[];size:number;label:string;coverage:string;partial:boolean};
 type Ranked={candidate:StockRadarCandidate;rank:number;issuer:string};
 const DAY=86400000,MAX_CANDIDATES=18,MAX_RESULTS=12;
 const SECTOR_REFERENCE:Record<string,string>={Technology:'XLK',Industrials:'XLI',Healthcare:'XLV',Energy:'XLE','Consumer Defensive':'XLP','Consumer Cyclical':'XLY','Communication Services':'XLC','Basic Materials':'XLB',Utilities:'XLU'};
+const REFERENCE_SAMPLE:Record<string,string[]>={
+ Technology:['MSFT','NVDA'],Industrials:['CAT','GE'],Healthcare:['LLY','ABBV'],Energy:['XOM','CVX'],
+ 'Consumer Defensive':['COST','WMT'],'Consumer Cyclical':['AMZN','HD'],'Communication Services':['GOOGL','META'],
+ 'Basic Materials':['LIN','FCX'],Utilities:['NEE','DUK'],
+};
 const FINANCIAL=/financial|real estate|bank|insurance|reit/i;
 const sectorName=(value:unknown)=>{const name=text(value);return ({'Consumer Cyclicals':'Consumer Cyclical','Consumer Discretionary':'Consumer Cyclical','Consumer Staples':'Consumer Defensive','Health Care':'Healthcare','Information Technology':'Technology',Materials:'Basic Materials'} as Record<string,string>)[name]??name;};
 const FILTER='General,Highlights,Valuation,Technicals,Earnings,Financials';
@@ -58,16 +63,21 @@ function holdingEntries(raw:Row|null,expected:string,now:number,sectorHint=''):U
  const all=record(fund.Holdings),positions=Object.keys(all).length?all:record(fund.Top_10_Holdings);
  return Object.entries(positions).slice(0,700).flatMap(([key,input])=>{const row=record(input),symbol=canonical(row.Code&&String(row.Exchange).toUpperCase()==='US'?row.Code:key.endsWith('.US')?key:''),sector=sectorName(row.Sector)||sectorHint,weight=num(row['Assets_%']);return symbol&&weight!==null&&weight>0&&eligibleSector(sector)?[{symbol,sector,priority:weight,screened:false}]:[];});
 }
-async function universe(request:typeof eodhdGet,read:(symbol:string)=>Promise<Row|null>,now:number):Promise<Universe>{
+async function universe(request:typeof eodhdGet,read:(symbol:string)=>Promise<Row|null>,now:number,referenceUniverse=false):Promise<Universe>{
  const raw=await request<Row>('screener',{filters:JSON.stringify([['exchange','=','us'],['market_capitalization','>',2000000000],['earnings_share','>',0],['avgvol_200d','>',300000]]),sort:'avgvol_200d.desc',limit:80},{ttlMs:86400000,cost:5,timeoutMs:8000}).catch(()=>null);
  if(raw&&Array.isArray(raw.data)){
-  const entries=stockRadarScreenEntries(raw,now);return {entries:diversify(entries,MAX_CANDIDATES),size:new Set(entries.map(r=>r.symbol)).size,label:'Acciones líquidas de EE. UU. · cribado acotado',coverage:'Hasta 80 valores del filtro inicial por liquidez; se verifican como máximo 18 empresas con diversificación sectorial.',partial:false};
+  const entries=stockRadarScreenEntries(raw,now);if(entries.length||!referenceUniverse)return {entries:diversify(entries,MAX_CANDIDATES),size:new Set(entries.map(r=>r.symbol)).size,label:'Acciones líquidas de EE. UU. · cribado acotado',coverage:'Hasta 80 valores del filtro inicial por liquidez; se verifican como máximo 18 empresas con diversificación sectorial.',partial:false};
  }
  const base=await read('SPY').catch(()=>null),entries=holdingEntries(base,'SPY',now),sectors=new Set(entries.map(r=>r.sector));
  // Actual holdings determine the symbols. Sector ETFs fill a limited sample
  // only when the broad fund lacks a sufficiently diversified holdings block.
  const missing=Object.entries(SECTOR_REFERENCE).filter(([sector])=>!sectors.has(sector)).slice(0,9);
- if(sectors.size<6){const additions=await parallel(missing,2,async([sector,symbol])=>holdingEntries(await read(symbol),symbol,now,sector));for(const rows of additions)if(rows)entries.push(...rows);}
+ if(sectors.size<6&&(entries.length||!referenceUniverse)){const additions=await parallel(missing,2,async([sector,symbol])=>holdingEntries(await read(symbol),symbol,now,sector));for(const rows of additions)if(rows)entries.push(...rows);}
+ if(referenceUniverse&&new Set(entries.map(item=>item.sector)).size<6){
+  const example=Object.entries(REFERENCE_SAMPLE).flatMap(([sector,symbols])=>symbols.map((symbol,index)=>({symbol,sector,priority:-index,screened:false})));
+  const combined=[...entries,...example];
+  return {entries:diversify(combined,MAX_CANDIDATES),size:new Set(combined.map(row=>row.symbol)).size,label:'EE. UU. · muestra sectorial de referencia',coverage:'Emisores de referencia por sector y posiciones verificables del fondo cuando están disponibles. Cada candidato se valida con precios, liquidez y cuentas publicadas.',partial:true};
+ }
  return {entries:diversify(entries,MAX_CANDIDATES),size:new Set(entries.map(r=>r.symbol)).size,label:'EE. UU. · muestra de posiciones de fondos de referencia',coverage:'El cribado global no está disponible. La selección parte de posiciones de SPY y de hasta nueve fondos sectoriales, observadas al consultar los fondos; no se presupone su fecha de publicación. No representa todo el mercado.',partial:true};
 }
 function completedDate(now:number){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(now).map(p=>[p.type,p.value]));return {today:`${parts.year}-${parts.month}-${parts.day}`,closed:Number(parts.hour)>=16};}
@@ -157,8 +167,8 @@ export async function loadStockResearchRadar(overrides:StockRadarDependencies={}
  let primaryUnavailableForBuild=false;
  const fundamentals=async(symbol:string)=>{const raw=primaryUnavailableForBuild?null:await primaryFundamentals(symbol).catch(()=>null);if(symbol==='SPY'&&!raw&&overrides.fallback)primaryUnavailableForBuild=true;const fund=record(raw?.ETF_Data),updated=day(raw?.General?.UpdatedAt,now),quarters=raw?normalizeEodhdQuarterly(raw,5,now):[],fresh=updated!==null&&age(updated,now)<=45&&raw?.General?.Code===eodhdSymbol(symbol)?.replace(/\.US$/,''),complete=fresh&&(raw?.General?.Type==='ETF'?Object.keys(record(fund.Holdings)).length>0||Object.keys(record(fund.Top_10_Holdings)).length>0:quarters.length>=5&&age(quarters[0].period,now)<=195&&quarters.slice(0,4).every(q=>q.numeric.revenue!==null&&q.numeric.netIncome!==null&&q.numeric.operatingCF!==null&&q.numeric.freeCashFlow!==null));if(raw&&complete||!overrides.fallback)return raw;return await overrides.fallback.fundamentals(symbol).catch(()=>null)??raw;};
  const primaryHistory=overrides.history??(async(symbol:string,currency:string)=>{const id=eodhdSymbol(symbol);if(!id)return null;const raw=await request<unknown[]>('eod/'+id,{from:new Date(now-400*DAY).toISOString().slice(0,10),to:new Date(now).toISOString().slice(0,10),order:'a'},{ttlMs:6*3600000,cost:1,timeoutMs:8000});return normalizeStockRadarHistory(symbol,currency,raw,now);});
- const history=async(symbol:string,currency:string)=>{const primary=await primaryHistory(symbol,currency).catch(()=>null);return primary??await overrides.fallback?.history?.(symbol,currency).catch(()=>null)??null;};
- const sample=await universe(request,fundamentals,now),result=emptyStockResearchRadar(now);result.universe={label:sample.label,size:sample.size,screened:sample.entries.length,coverage:sample.coverage};
+ const history=async(symbol:string,currency:string)=>{const primary=safeHistory(await primaryHistory(symbol,currency).catch(()=>null),symbol,now);if(primary?.points.length>=200&&primary.points.slice(-200).every(row=>finite(row.volume)))return primary;const alternate=safeHistory(await overrides.fallback?.history?.(symbol,currency).catch(()=>null)??null,symbol,now);return alternate&&(!primary||alternate.points.length>=primary.points.length||alternate.points.at(-1)!.date>primary.points.at(-1)!.date)?alternate:primary;};
+ const sample=await universe(request,fundamentals,now,overrides.referenceUniverse),result=emptyStockResearchRadar(now);result.universe={label:sample.label,size:sample.size,screened:sample.entries.length,coverage:sample.coverage};
  if(!sample.entries.length){result.coverageNotes=['No hay una muestra verificable de acciones que permita publicar candidatos.','Se excluyen financieras y REIT: los criterios de caja operativa de este radar no son comparables para esos negocios.'];return result;}
  const references=['SPY',...new Set(sample.entries.map(r=>SECTOR_REFERENCE[r.sector]).filter(Boolean))],referencesMap=new Map<string,StockRadarHistory|null>();
  const [issuers]=await Promise.all([parallel(sample.entries,2,async entry=>{const [raw,prices]=await Promise.all([fundamentals(entry.symbol),history(entry.symbol,'USD')]);return {entry,raw,prices};}),parallel(references,2,async reference=>{referencesMap.set(reference,await history(reference,'USD'));return true;})]);
@@ -168,7 +178,7 @@ export async function loadStockResearchRadar(overrides:StockRadarDependencies={}
  result.status=result.candidates.length?(sample.partial||result.candidates.length<6||available<sample.entries.length?'partial':'ready'):'unavailable';
  result.coverageNotes=[`${sample.entries.length} empresas consultadas; ${available} tienen respuesta de cuentas y precios; ${result.candidates.length} reúnen evidencia suficiente para la selección. No se completa la lista con empresas sin datos.`,'Financieras y REIT excluidos por la distinta interpretación de sus flujos de caja.','Volumen negociado no equivale a compras institucionales. Las revisiones son consenso, no beneficios obtenidos ni promesas de rentabilidad.'];
  if(available<sample.entries.length)result.coverageNotes.push('La información no disponible no se interpreta como un resultado financiero negativo.');
- if(sample.partial)result.coverageNotes.unshift('Universo de muestra: posiciones verificadas de fondos, sin acceso al cribado global.');
+ if(sample.partial)result.coverageNotes.unshift('La cobertura corresponde a la muestra indicada. El cribado global no está disponible.');
  return result;
 }
 export const stockResearchRadar=loadStockResearchRadar;

@@ -20,8 +20,8 @@ test('the lease is acquired before providers and completed with the exact payloa
 test('background refresh retains dated data and never serves it beyond the hard age',async()=>{
  const now=Date.now(),prior={...data(),fetchedAt:new Date(now-7*3600000).toISOString()},fresh=data();let background:Promise<unknown>|undefined,calls=0;
  const result=await sharedStockRadar(async()=>{calls++;return fresh;},{now:()=>now,rpc:async op=>op==='claim'?{state:'claimed',token:'background',payload:prior}:{},waitUntil:p=>{background=p;}});
- assert.equal(result.status,200);if(result.status===200){assert.equal(result.data.fetchedAt,prior.fetchedAt);assert.equal(result.data.refreshing,true);}assert.ok(background);await background;assert.equal(calls,1);
- const expired=await sharedStockRadar(async()=>{calls++;return fresh;},{now:()=>now,rpc:async()=>({state:'building',payload:{...prior,fetchedAt:new Date(now-25*3600000).toISOString()}})});assert.equal(expired.status,202);assert.equal(calls,1);
+ assert.equal(result.status,200);if(result.status===200){assert.equal(result.data.fetchedAt,prior.fetchedAt);assert.equal(result.data.refreshing,true);assert.equal(result.data.stale,true);}assert.ok(background);await background;assert.equal(calls,1);
+ const expired=await sharedStockRadar(async()=>{calls++;return fresh;},{now:()=>now,rpc:async()=>({state:'building',payload:{...prior,fetchedAt:new Date(now-11*86400000).toISOString()}})});assert.equal(expired.status,202);assert.equal(calls,1);
 });
 test('a legitimate empty scan is returned without replacing the last useful snapshot',async()=>{
  const operations:string[]=[],empty={...data(),status:'unavailable',candidates:[]};const result=await sharedStockRadar(async()=>empty,{rpc:async op=>{operations.push(op);return op==='claim'?{state:'claimed',token:'empty',payload:null}:{};}});assert.deepEqual(operations,['claim','fail']);assert.deepEqual(result,{status:200,data:empty});
@@ -34,11 +34,12 @@ test('a cold Edge request starts one durable background job and returns promptly
 const pg=await import(pathToFileURL(process.env.RESEARCH_PGLITE_MODULE??resolve('../../tools/research-pg/node_modules/@electric-sql/pglite/dist/index.js')).href).catch(()=>null);
 test('isolated PostgreSQL cache enforces service-only leases, six-hour freshness, cooldown and immutable token ownership',{skip:pg?false:'PGlite not installed'},async t=>{
  const db=new pg.PGlite();t.after(()=>db.close());await db.exec('create role anon;create role authenticated;create role service_role bypassrls;');await db.exec(await readFile(new URL('../supabase/migrations/202611030001_stock_radar_cache.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../supabase/migrations/202612080001_stock_radar_recovery.sql',import.meta.url),'utf8'));
  const rpc=async(op:string,token:string|null=null,output:unknown=null)=>(await db.query('select public.beta_stock_radar_job($1,$2::uuid,$3::jsonb) result',[op,token,output?JSON.stringify(output):null])).rows[0].result as any;
  const claim=await rpc('claim');assert.equal(claim.state,'claimed');assert.equal((await rpc('claim')).state,'building');await assert.rejects(rpc('finish','11111111-1111-4111-8111-111111111111',data()),/RADAR_CONFLICT/);
  await rpc('finish',claim.token,data());const ready=await rpc('claim');assert.equal(ready.state,'ready');assert.equal(ready.payload.candidates[0].symbol,'TEST');
  await db.exec("update public.beta_stock_radar_cache set expires_at=now()-interval '1 minute'");const next=await rpc('claim');assert.equal(next.state,'claimed');assert.ok(next.payload);await rpc('fail',next.token);assert.equal((await rpc('claim')).state,'cooling');
- await db.exec("update public.beta_stock_radar_cache set retry_at=now()-interval '1 minute',payload=jsonb_set(payload,'{fetchedAt}',to_jsonb((now()-interval '25 hours')::text))");const stale=await rpc('claim');assert.equal(stale.payload,null);
+ await db.exec("update public.beta_stock_radar_cache set retry_at=now()-interval '1 minute',payload=jsonb_set(payload,'{fetchedAt}',to_jsonb((now()-interval '11 days')::text))");const stale=await rpc('claim');assert.equal(stale.payload,null);
  await assert.rejects(rpc('finish',stale.token,{...data(),fetchedAt:new Date(Date.now()+3600000).toISOString()}),/RADAR_INVALID/);
  for(const role of ['anon','authenticated','service_role']){await db.exec('set role '+role);await assert.rejects(db.query('select * from public.beta_stock_radar_cache'),/permission denied/);if(role!=='service_role')await assert.rejects(rpc('claim'),/permission denied/);await db.exec('reset role');}
  const permissions=(await db.query("select relrowsecurity rls from pg_class where relname='beta_stock_radar_cache'")).rows[0];assert.equal(permissions.rls,true);

@@ -147,7 +147,7 @@ export function FeedView({stocks,data:quotes,onChange,onSelect,onMarketSelect,on
     <div className="grid gap-4 xl:grid-cols-3">{data.groups.map(group => {const editable=FEED_GROUP_KEYS.find(key=>FEED_GROUP_LABELS[key]===group.label);return <Box key={group.label} title={group.label} action={editable?<FeedGroupEditor key={`${profile.id}:${editable}`} group={editable} preferences={preferences.groups} labels={Object.fromEntries(group.items.map(item=>[item.symbol,item.label]))} onSave={preferences.save}/>:undefined}><div className="space-y-2">{group.items.map(item=><FeedInstrument key={item.symbol} item={item} onSelect={editable&&editable!=='commodities'?onMarketSelect??onSelect:undefined}/>)}</div></Box>;})}<Box title="TESORO EE. UU. · CURVA Y RENDIMIENTOS"><TreasuryCard points={data.treasury??[]}/></Box><Box title="MI WATCHLIST"><WatchlistCard stocks={stocks} data={quotes} liveQuotes={preferences.ready&&market.loadedKey===marketKey?market.data?.watchlist:undefined} onChange={onChange} onSelect={onSelect}/></Box></div>
     <div className="grid xl:grid-cols-[minmax(0,1fr)_20rem] gap-4">
       {state.data?<FeedNewsDesk feed={state.data}/>:<Box title="NOTICIAS"><Status {...state}/></Box>}
-      <StockResearchRadar onSelect={onSelect} enabled={!!data.fetchedAt&&!!state.data&&!market.loading&&!state.loading}/>
+      <StockResearchRadar onSelect={onSelect} enabled={!!data.fetchedAt}/>
     </div>
     {state.error&&state.data&&<Status {...state}/>}
     {data.fetchedAt&&<Stamp at={data.fetchedAt} />}

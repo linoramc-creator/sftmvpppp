@@ -32,6 +32,7 @@ import type {AnalyticsInitialRequest} from '@/lib/analytics-api';
 
 const EarningsReview=lazy(()=>import('@/components/EarningsReview'));
 const ResearchLibrary=lazy(()=>import('@/components/research/ResearchLibrary'));
+const SectorTrendsView=lazy(()=>import('@/components/SectorTrendsView'));
 const MensorLabWorkspace=lazy(()=>import('@/components/MensorLabWorkspace'));
 const MonitoringCenter=lazy(()=>import('@/components/MonitoringCenter'));
 const AssetDetail = lazy(() => import("@/components/AssetDetail"));
@@ -295,7 +296,7 @@ const Index = () => {
   const [sectorExpanded, setSectorExpanded]   = useState<Record<string, boolean>>({});
 
   // Nav
-  const [navTab, setNavTab] = useState<"feed" | "brief" | "monitor" | "ticker" | "etf" | "sector" | "comparacion" | "mercado" | "seguimiento" | "analytics" | "bonos" | "guardados">("feed");
+  const [navTab, setNavTab] = useState<"feed" | "brief" | "monitor" | "ticker" | "etf" | "sector" | "tendencias" | "comparacion" | "mercado" | "seguimiento" | "analytics" | "bonos" | "guardados">("feed");
   const [analyticsRequest,setAnalyticsRequest]=useState<AnalyticsInitialRequest|undefined>();
   const openAnalytics=useCallback((request:AnalyticsInitialRequest)=>{if(request.accountId!==profile.id)return;setAnalyticsRequest(request);setNavTab('analytics');},[profile.id]);
   const consumeAnalyticsRequest=useCallback((id:string)=>setAnalyticsRequest(previous=>previous?.id===id?undefined:previous),[]);
@@ -602,6 +603,7 @@ const Index = () => {
                 { label: "TICKER",    key: "ticker"    },
                 { label: "ETF",       key: "etf"       },
                 { label: "SECTOR",    key: "sector"    },
+                { label: "TENDENCIAS", key: "tendencias" },
                 { label: "COMPARAR", key: "comparacion" },
                 { label: "MENSORLAB", key: "analytics" },
                 { label: "SEGUIMIENTO", key: "monitor" },
@@ -838,6 +840,7 @@ const Index = () => {
       </KeepPanel>
 
       {/* ── SECTOR tab ──────────────────────────────────────────────── */}
+      <KeepPanel active={navTab === "tendencias"}><Suspense fallback={<p role="status" className="p-6 text-sm text-slate-400">Abriendo tendencias…</p>}><SectorTrendsView accountId={profile.id} onSelect={openWatchAsset}/></Suspense></KeepPanel>
       <KeepPanel active={navTab === "sector"}>
         <div className="max-w-7xl mx-auto px-4 pt-5 pb-16 lg:flex lg:gap-6">
           <div className="flex-1 min-w-0">
